@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Eenkleurig, voor iconen die meekleuren met het thema. Verkleind, want Android laat van een icoon alleen het midden zien. -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX=".7" android:scaleY=".7" android:translateX="1.6" android:translateY=".6">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="10" android:strokeLineCap="round" android:pathData="M24,41H57M35,56H54M22,71H45" />
+        <path android:fillColor="#FFFFFF" android:pathData="M54.844,75.788A14.00,10.920 -20 1 1 81.156,66.212A14.00,10.920 -20 1 1 54.844,75.788ZM74.676,69.196V28.000A3.5,3.5 0 0 1 81.676,28.000V69.196Z" />
+    </group>
+</vector>
