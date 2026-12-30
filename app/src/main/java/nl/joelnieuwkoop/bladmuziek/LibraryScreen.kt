@@ -1,6 +1,7 @@
 package nl.joelnieuwkoop.bladmuziek
 
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,13 +37,14 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun LibraryScreen(library: Library, busy: Boolean, notice: String?, onImport: (List<android.net.Uri>, String) -> Unit, onImportTree: (android.net.Uri) -> Unit, onScan: () -> Unit, onOpen: (Score) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }; var folder by rememberSaveable { mutableStateOf<String?>(null) }
-    var menu by remember { mutableStateOf<Score?>(null) }; var adding by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<Score?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) onImport(it, folder ?: "") }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(onImportTree) }
     val names = remember(library.scores) { library.scores.associate { it.id to it.named } }
-    val tops = remember(library.scores) { library.scores.groupingBy { it.folder.substringBefore(" / ") }.eachCount().toList().sortedByDescending { it.second } }
-    val subs = remember(library.scores, folder) { folder?.substringBefore(" / ")?.takeIf { it.isNotEmpty() }?.let { t -> library.folders.filter { it.startsWith("$t / ") } } ?: emptyList() }
+    LaunchedEffect(library.scores) { if (library.scores.isNotEmpty()) folder = standing(folder, library.scores.map { it.folder }) }
+    val tops by rememberUpdatedState(remember(library.scores) { library.scores.groupingBy { it.folder.substringBefore(" / ") }.eachCount().toList().sortedByDescending { it.second } })
+    val subs by rememberUpdatedState(remember(library.scores, folder) { folder?.substringBefore(" / ")?.takeIf { it.isNotEmpty() }?.let { t -> library.folders.filter { it.startsWith("$t / ") } } ?: emptyList() })
     val shown = remember(library.scores, folder, query) {
         library.scores.filter { s -> val n = names.getValue(s.id)
             (folder == null || s.folder == folder || (folder!!.isNotEmpty() && s.folder.startsWith("$folder / "))) && query.trim().split(" ").all { q -> s.title.contains(q, true) || s.folder.contains(q, true) || n.title.contains(q, true) || n.sub.contains(q, true) }
@@ -51,53 +53,68 @@ fun LibraryScreen(library: Library, busy: Boolean, notice: String?, onImport: (L
     val room = LocalRoom.current; val side = room.gap(14, 36)
     // Vanaf ongeveer 700 dp passen er twee naast elkaar, op een grote tablet liggend drie.
     val tile = if (room.w >= 1000.dp) 400.dp else 320.dp
+    val scan by rememberUpdatedState(onScan)
+    val add: @Composable () -> Unit = { AddButton(listOf(
+        AddWay(Icons.Default.PhotoCamera, "Scannen", "Papier, met de camera") { scan() },
+        AddWay(Icons.Default.CreateNewFolder, "Hele map", "Ook van Google Drive") { pickTree.open(ctx, null) },
+        AddWay(Icons.Default.PictureAsPdf, "Losse pdf's", "Een of meer tegelijk") { pick.open(ctx, arrayOf("application/pdf")) })) }
+    val search: @Composable (Modifier) -> Unit = { m -> val room = LocalRoom.current
+        TextField(query, { query = it }, m, textStyle = body(room.mix(17, 20)), placeholder = { Text(if (room.reach) FIND else "Titel, componist of partij", style = body(room.mix(17, 20)), maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.padding(start = 10.dp)) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Default.Close, "Wissen") } }, singleLine = true, shape = if (room.reach) CircleShape else RoundedCornerShape(18.dp),
+            colors = TextFieldDefaults.colors(focusedContainerColor = Ink700, unfocusedContainerColor = Ink700, focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Sun, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                focusedPlaceholderColor = Color(0xFFC9C3DA), unfocusedPlaceholderColor = Color(0xFFC9C3DA), focusedLeadingIconColor = Color.White, unfocusedLeadingIconColor = Color.White, focusedTrailingIconColor = Color.White, unfocusedTrailingIconColor = Color.White))
+    }
+    // Onderin zijn de mappen één wit geheel met de knop Stukken eronder, als een map die openstaat.
+    val maps: @Composable () -> Unit = { val room = LocalRoom.current; val tray = room.reach; val pad = if (tray) 7.dp else 0.dp
+        Column(if (tray) Modifier.fillMaxWidth().clip(RoundedCornerShape(room.menuBar / 2)).background(Color.White) else Modifier, Arrangement.spacedBy(if (tray) 0.dp else 8.dp)) {
+            val top = folder?.substringBefore(" / "); val dim = !tray && folder != null
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(pad), Arrangement.spacedBy(8.dp)) {
+                Chip("Alles ${library.scores.size}", if (tray) Ink900.copy(alpha = .09f) else Color.White, folder == null, dim, tray, null) { folder = null }
+                tops.forEach { (f, n) -> Chip("${f.ifEmpty { "Los" }} $n", folderColor(f), top == f, dim, tray, f.ifEmpty { null }) { folder = if (top == f) null else f } }
+            }
+            if (subs.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(pad), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Icon(Icons.Default.SubdirectoryArrowRight, null, Modifier.padding(start = 14.dp).size(24.dp), if (tray) Ink900 else Color.White)
+                subs.forEach { f -> Chip(f.substringAfter(" / "), folderColor(f), folder == f, !tray && folder in subs, tray, f) { folder = if (folder == f) f.substringBefore(" / ") else f } } }
+        }
+    }
+    val under = barSpace()
+    InBar(Tab.PIECES) { BarPart(maps, { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { search(Modifier.weight(1f)); add() } }) }
     Surface(Modifier.fillMaxSize(), color = Ink900, contentColor = Color.White) {
-        LazyVerticalGrid(GridCells.Adaptive(tile), Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(side, room.gap(16, 44), side, room.menu + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 26.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyVerticalGrid(GridCells.Adaptive(tile), Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(side, room.gap(16, 44), side, under + 26.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.statusBarsPadding(), Arrangement.spacedBy(room.gap(12, 16))) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Kop("Stukken", room.mix(46, 92), Modifier.weight(1f).padding(end = 12.dp))
-                        Box {
-                            Pill("Toevoegen", Color.White, Ink900) { adding = true }
-                            DropdownMenu(adding, { adding = false }) {
-                                DropdownMenuItem({ Text("Blad scannen met de camera") }, { adding = false; onScan() }, leadingIcon = { Icon(Icons.Default.PhotoCamera, null) })
-                                DropdownMenuItem({ Text("Hele map, ook van Google Drive") }, { adding = false; pickTree.open(ctx, null) }, leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) })
-                                DropdownMenuItem({ Text("Losse pdf's") }, { adding = false; pick.open(ctx, arrayOf("application/pdf")) }, leadingIcon = { Icon(Icons.Default.Add, null) })
-                            }
-                        }
+                        if (!room.reach) add()
                     }
                     library.progress?.let { (a, b) -> LinearProgressIndicator({ a / b.coerceAtLeast(1).toFloat() }, Modifier.fillMaxWidth(), color = Sun, trackColor = Ink500); Text("$a van $b binnengehaald", style = body(18)) } ?: if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Sun, trackColor = Ink500) else Unit
                     notice?.let { Text(it, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Sun).padding(20.dp, 14.dp), color = Ink900, style = body(18, 500)) }
-                    TextField(query, { query = it }, Modifier.fillMaxWidth(), textStyle = body(room.mix(17, 20)), placeholder = { Text("Titel, componist of partij", style = body(room.mix(17, 20)), maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.padding(start = 10.dp)) },
-                        trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Default.Close, "Wissen") } }, singleLine = true, shape = RoundedCornerShape(18.dp),
-                        colors = TextFieldDefaults.colors(focusedContainerColor = Ink700, unfocusedContainerColor = Ink700, focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Sun, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                            focusedPlaceholderColor = Color(0xFFC9C3DA), unfocusedPlaceholderColor = Color(0xFFC9C3DA), focusedLeadingIconColor = Color.White, unfocusedLeadingIconColor = Color.White, focusedTrailingIconColor = Color.White, unfocusedTrailingIconColor = Color.White))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                        val top = folder?.substringBefore(" / ")
-                        Chip("Alles ${library.scores.size}", Color.White, folder == null, folder != null) { folder = null }
-                        tops.forEach { (f, n) -> Chip("${f.ifEmpty { "Los" }} $n", folderColor(f), top == f, folder != null) { folder = if (top == f) null else f } }
-                    }
-                    if (subs.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { subs.forEach { f -> Chip(f.substringAfter(" / "), folderColor(f), folder == f, folder in subs) { folder = if (folder == f) f.substringBefore(" / ") else f } } }
-                    if (shown.isEmpty()) Text(if (library.scores.isEmpty()) "Nog geen bladmuziek. Tik op Toevoegen en kies je map op Google Drive." else "Niets gevonden.", Modifier.padding(vertical = room.gap(20, 40)), style = body(room.mix(18, 22)))
+                    if (!room.reach) { search(Modifier.fillMaxWidth()); maps() }
+                    if (shown.isEmpty()) Text(if (library.scores.isEmpty()) "Nog geen bladmuziek. Tik op het plusje en kies je map op Google Drive." else "Niets gevonden.", Modifier.padding(vertical = room.gap(20, 40)), style = body(room.mix(18, 22)))
                 }
             }
-            itemsIndexed(shown, key = { _, s -> s.id }, span = { i, _ -> GridItemSpan(if (i % 5 == 0 && maxLineSpan == 2) 2 else 1) }) { i, s -> Tile(library, s, names.getValue(s.id), i % 5 == 0, Modifier.animateItem().grow("s${s.id}"), { menu = s }) { onOpen(s) } }
+            itemsIndexed(shown, key = { _, s -> s.id }, span = { i, _ -> GridItemSpan(if (i % 5 == 0 && maxLineSpan == 2) 2 else 1) }) { i, s -> Tile(library, s, names.getValue(s.id), i % 5 == 0, Modifier.animateItem().grow("s${s.id}", folderColor(s.folder), Ink900), { menu = s }) { onOpen(s) } }
         }
         Box(Modifier.fillMaxSize()) { Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Ink900)) }
     }
     menu?.let { s -> ScoreDialog(library, s) { menu = null } }
 }
 
+/** Een map om uit te kiezen, met een mapje ervoor als [map] er echt een is. [tray]: op de witte strook in de balk, waar de gekozen map donker is. */
 @Composable
-private fun Chip(t: String, c: Color, on: Boolean, dimOthers: Boolean, click: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(androidx.compose.animation.animateColorAsState(if (!on && dimOthers) Ink700 else c, label = "map").value).clickable(onClick = click).heightIn(min = 52.dp).padding(22.dp, 13.dp),
-    color = if (!on && dimOthers) Color.White else Ink900, style = body(18, 600), maxLines = 1)
+private fun Chip(t: String, c: Color, on: Boolean, dimOthers: Boolean, tray: Boolean, map: String?, click: () -> Unit) {
+    val back by androidx.compose.animation.animateColorAsState(if (on && tray) Ink900 else if (!on && dimOthers) Ink700 else c, label = "map"); val ink = if (if (tray) on else !on && dimOthers) Color.White else Ink900
+    Row(Modifier.clip(CircleShape).background(back).selectable(on, role = Role.Tab, onClick = click).heightIn(min = 52.dp).padding(if (map == null) 22.dp else 16.dp, 0.dp, 20.dp, 0.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (map != null) Icon(if (on) Icons.Default.FolderOpen else Icons.Default.Folder, null, Modifier.size(24.dp), ink)
+        Text(t, color = ink, style = body(18, 600), maxLines = 1) }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Tile(library: Library, s: Score, n: Named, big: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }; val room = LocalRoom.current; val notes = if (big) room.gap(60, 84) else room.gap(52, 68)
     Column(modifier.springy(src).height(notes + room.grow(90.dp) + 32.dp).clip(RoundedCornerShape(20.dp)).background(folderColor(s.folder)).combinedClickable(src, null, onLongClick = onLong, onClick = onClick).padding(room.gap(16, 22), 16.dp), Arrangement.SpaceBetween) {
-        FirstNotes(library, s, Modifier.fillMaxWidth().height(notes))
+        FirstNotes(library, s, Modifier.fillMaxWidth().height(notes).notesOf("s${s.id}"))
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(n.title, color = Ink900, style = display(if (big) room.mix(27, 33) else room.mix(21, 24)), maxLines = if (big && !room.slim) 1 else 2, overflow = TextOverflow.Ellipsis)
@@ -160,4 +177,11 @@ fun ScanDialog(folders: List<String>, close: () -> Unit, read: suspend () -> Hea
             OutlinedTextField(title, { title = it }, label = { Text("Titel") }, singleLine = true); OutlinedTextField(folder, { folder = it }, label = { Text("Map") }, singleLine = true)
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { folders.forEach { f -> SuggestionChip({ folder = f }, { Text(f) }) } }
         } })
+}
+
+/** De gekozen map, of die erboven, of alles: een map verdwijnt zodra het laatste stuk eruit is. */
+fun standing(folder: String?, folders: List<String>): String? = when {
+    folder == null || folders.any { it == folder || folder.isNotEmpty() && it.startsWith("$folder / ") } -> folder
+    " / " in folder -> standing(folder.substringBeforeLast(" / "), folders)
+    else -> null
 }

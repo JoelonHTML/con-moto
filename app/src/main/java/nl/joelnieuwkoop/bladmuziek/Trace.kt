@@ -5,6 +5,7 @@ import java.io.DataOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -14,7 +15,8 @@ import kotlin.math.sqrt
  * De inkt van een blad als gladde vormen, scherp op elk zoomniveau. Coordinaten zijn pixels van het blad, pixel 0 loopt van 0 tot 1.
  * Een vorm is een stuk inkt met zijn gaten, of een balklijn. Vul elke vorm apart met de regel nonzero; vormen mogen elkaar overlappen.
  */
-class Shapes(val w: Int, val h: Int, private val verbs: ByteArray, private val pts: FloatArray, private val verbAt: IntArray, private val ptAt: IntArray) {
+class Shapes(val w: Int, val h: Int, private val verbs: ByteArray, private val pts: FloatArray, private val verbAt: IntArray, private val ptAt: IntArray,
+    /** De eerste zoveel vormen zijn balklijnen; die kunnen zachter getekend worden dan de noten. */ val lines: Int = 0) {
     val size get() = verbAt.size - 1
     /** Per vorm x0, y0, x1, y1. */
     val boxes = FloatArray(size * 4).also { b -> for (s in 0 until size) { var x0 = 1e9f; var y0 = 1e9f; var x1 = -1e9f; var y1 = -1e9f
@@ -36,7 +38,7 @@ class Shapes(val w: Int, val h: Int, private val verbs: ByteArray, private val p
     /** Compact: vier tekens per byte aan soorten, en punten als verschil met het vorige punt. Lezen geeft exact hetzelfde terug. */
     fun write(o: OutputStream) { val d = DataOutputStream(o)
         fun num(v: Int) { var z = (v shl 1) xor (v shr 31); while (z and 127.inv() != 0) { d.write(z and 127 or 128); z = z ushr 7 }; d.write(z) }
-        d.writeInt(MAGIC); d.writeInt(w); d.writeInt(h); d.writeInt(size); d.writeInt(verbs.size); d.writeInt(pts.size)
+        d.writeInt(MAGIC); d.writeInt(w); d.writeInt(h); d.writeInt(lines); d.writeInt(size); d.writeInt(verbs.size); d.writeInt(pts.size)
         for (s in 0 until size) num(verbAt[s + 1] - verbAt[s])
         for (k in verbs.indices step 4) { var b = 0; for (j in 0..3) if (k + j < verbs.size) b = b or (verbs[k + j].toInt() shl 2 * j); d.write(b) }
         var x = 0; var y = 0
@@ -47,12 +49,12 @@ class Shapes(val w: Int, val h: Int, private val verbs: ByteArray, private val p
         internal const val MOVE: Byte = 0; internal const val LINE: Byte = 1; internal const val CUBIC: Byte = 2; internal const val CLOSE: Byte = 3
         /** Alle punten liggen op een raster van 1/64 pixel. */
         internal const val UNIT = 64f
-        private const val MAGIC = 0x42564d31
+        private const val MAGIC = 0x42564d32
         fun read(i: InputStream): Shapes { val d = DataInputStream(i)
             fun num(): Int { var z = 0; var s = 0; while (true) { val b = d.readUnsignedByte(); z = z or ((b and 127) shl s); if (b < 128) break; s += 7; if (s > 28) throw java.io.IOException("Beschadigd bestand") }; return (z ushr 1) xor -(z and 1) }
             if (d.readInt() != MAGIC) throw java.io.IOException("Geen vormen")
-            val w = d.readInt(); val h = d.readInt(); val n = d.readInt(); val nv = d.readInt(); val np = d.readInt()
-            if (n < 0 || nv < 0 || np < 0 || n > nv || nv > 1 shl 22 || np > 1 shl 24 || np % 2 != 0) throw java.io.IOException("Beschadigd bestand")
+            val w = d.readInt(); val h = d.readInt(); val lines = d.readInt(); val n = d.readInt(); val nv = d.readInt(); val np = d.readInt()
+            if (n < 0 || lines !in 0..n || nv < 0 || np < 0 || n > nv || nv > 1 shl 22 || np > 1 shl 24 || np % 2 != 0) throw java.io.IOException("Beschadigd bestand")
             val verbAt = IntArray(n + 1); for (s in 0 until n) { val c = num(); if (c < 1 || c > nv - verbAt[s]) throw java.io.IOException("Beschadigd bestand"); verbAt[s + 1] = verbAt[s] + c }
             val verbs = ByteArray(nv); for (k in 0 until nv step 4) { val b = d.readUnsignedByte(); for (j in 0..3) if (k + j < nv) verbs[k + j] = (b shr 2 * j and 3).toByte() }
             val pts = FloatArray(np); var x = 0; var y = 0; for (k in 0 until np step 2) { x += num(); y += num(); pts[k] = x / UNIT; pts[k + 1] = y / UNIT }
@@ -60,12 +62,14 @@ class Shapes(val w: Int, val h: Int, private val verbs: ByteArray, private val p
             if (verbAt[n] != nv) throw java.io.IOException("Beschadigd bestand")
             for (s in 0 until n) { for (v in verbAt[s] until verbAt[s + 1]) p += when (verbs[v]) { CUBIC -> 6; CLOSE -> 0; else -> 2 }; ptAt[s + 1] = p }
             if (p != np) throw java.io.IOException("Beschadigd bestand")
-            return Shapes(w, h, verbs, pts, verbAt, ptAt) }
+            return Shapes(w, h, verbs, pts, verbAt, ptAt, lines) }
     }
 
     /** Bouwt vormen op. */
     internal class Builder(private val w: Int, private val h: Int) : Pen {
-        private var v = ByteArray(1 shl 14); private var nv = 0; private var p = FloatArray(1 shl 16); private var np = 0; private var va = IntArray(1024); private var pa = IntArray(1024); private var n = 0
+        private var v = ByteArray(1 shl 14); private var nv = 0; private var p = FloatArray(1 shl 16); private var np = 0; private var va = IntArray(1024); private var pa = IntArray(1024); private var n = 0; private var lines = 0
+        /** Alles tot hier zijn balklijnen. */
+        fun lined() { lines = n }
         private fun verb(k: Byte) { if (nv == v.size) v = v.copyOf(nv * 2); v[nv++] = k }
         private fun pt(x: Float, y: Float) { if (np + 2 > p.size) p = p.copyOf(np * 2); p[np++] = (x * UNIT).roundToInt() / UNIT; p[np++] = (y * UNIT).roundToInt() / UNIT }
         override fun move(x: Float, y: Float) { verb(MOVE); pt(x, y) }
@@ -73,7 +77,7 @@ class Shapes(val w: Int, val h: Int, private val verbs: ByteArray, private val p
         override fun cubic(x1: Float, y1: Float, x2: Float, y2: Float, x: Float, y: Float) { verb(CUBIC); pt(x1, y1); pt(x2, y2); pt(x, y) }
         override fun close() { verb(CLOSE) }
         fun end() { if (nv == va[n]) return; if (n + 2 > va.size) { va = va.copyOf(n * 2 + 2); pa = pa.copyOf(n * 2 + 2) }; n++; va[n] = nv; pa[n] = np }
-        fun build() = Shapes(w, h, v.copyOf(nv), p.copyOf(np), va.copyOf(n + 1), pa.copyOf(n + 1))
+        fun build() = Shapes(w, h, v.copyOf(nv), p.copyOf(np), va.copyOf(n + 1), pa.copyOf(n + 1), lines)
     }
 }
 
@@ -94,13 +98,40 @@ object Trace {
     /** Zet de balklijnen als stroken in [out] en geeft het inktniveau van al het andere. */
     internal fun prepare(level: ByteArray, w: Int, h: Int, staves: List<ScanFix.Staff>, out: Shapes.Builder): ByteArray { val v = level.copyOf(); val fit = Fitter(out)
         for (s in staves) for (l in s.lines) if (inked(level, w, h, s.x0, l)) { ribbon(out, fit, s.x0, l, s.thick); lift(v, w, h, s.x0, l, s.thick, s.gap) }
-        faint(v, w, h); return v }
+        out.lined(); faint(v, w, h); return v }
 
     /** Alleen een lijn die er in het beeld ook echt staat mag een strook worden. */
     private fun inked(v: ByteArray, w: Int, h: Int, x0: Int, l: FloatArray): Boolean { var hit = 0; var all = 0
         for (k in l.indices step 3) { val x = x0 + k; val y = l[k].roundToInt(); if (x !in 0 until w) return false; all++
             for (q in -1..1) if (y + q in 0 until h && (v[(y + q) * w + x].toInt() and 255) >= 110) { hit++; break } }
         return all > 3 && hit >= all * .93f }
+
+    /**
+     * De kale stukken balklijn van een blad dat zijn eigen tekening houdt: overal waar boven en onder de lijn niets staat. Wit daaroverheen maakt
+     * de lijn zachter zonder een noot te raken. De stroken zijn iets ruimer dan de lijn, zodat ook zijn grijze randje meegaat.
+     */
+    fun bare(level: ByteArray, w: Int, h: Int, staves: List<ScanFix.Staff>): Shapes { val out = Shapes.Builder(w, h)
+        for (s in staves) for (l in s.lines) if (inked(level, w, h, s.x0, l)) { val n = l.size
+            /** Van waar tot waar er niets naast de lijn staat, als de strook aan elke kant [more] uitsteekt. */
+            fun free(more: Float): List<FloatArray> { val half = s.thick / 2 + more; val r = ArrayList<FloatArray>()
+                fun beside(k: Int): Int { val x = s.x0 + k; if (x !in 0 until w) return 255; val c = l[k] + .5f; var m = 0
+                    // De rij waar de rand van de strook in valt, of een verder als de lijn daar zelf nog in ligt.
+                    val a = min(floor(c - half).toInt(), floor(c - s.thick / 2 - .1f).toInt() - 1); val b = max(floor(c + half).toInt(), floor(c + s.thick / 2 + .1f).toInt() + 1)
+                    for (y in intArrayOf(a, b)) if (y in 0 until h) m = max(m, level[y * w + x].toInt() and 255); return m }
+                var k = 0
+                while (k < n) { if (beside(k) > 40) { k++; continue }; var j = k; while (j < n && beside(j) <= 40) j++
+                    // Tot halverwege een punt door, want een stok bedekt van zijn laatste kolom maar een deel.
+                    val a = if (k == 0) 0f else k + .3f - (1 - beside(k - 1) / 255f); val b = if (j == n) n.toFloat() else j - .3f + (1 - beside(j) / 255f)
+                    if (b - a >= 1f) r += floatArrayOf(a, b); k = j }
+                return r }
+            // Smal laat het minst over naast een noot die tegen de lijn ligt. Is de druk vager dan gemeten, dan heeft de lijn meer ruimte nodig.
+            var more = .8f; var parts = free(more); fun List<FloatArray>.long() = sumOf { (it[1] - it[0]).toDouble() }
+            for (m in floatArrayOf(1.4f, 2.1f)) { val p = free(m); if (p.long() > parts.long() * 1.1 + 8) { more = m; parts = p } }
+            val half = s.thick / 2 + more; fun y(i: Float) = l[i.toInt().coerceIn(0, n - 1)] + .5f
+            for ((a, b) in parts) { val knots = listOf(a) + (a.toInt() / 24 + 1..b.toInt() / 24).map { it * 24f }.filter { it > a && it < b } + b
+                out.move(s.x0 + a, y(a) - half); for (i in knots.drop(1)) out.line(s.x0 + i, y(i) - half)
+                for (i in knots.reversed()) out.line(s.x0 + i, y(i) + half); out.close(); out.end() } }
+        out.lined(); return out.build() }
 
     /** Een balklijn: recht als dat kan, anders een flauwe boog. */
     private fun ribbon(out: Shapes.Builder, fit: Fitter, x0: Int, l: FloatArray, thick: Float) {
@@ -170,6 +201,60 @@ object Trace {
             // Twee punten aan weerszijden (herhaling) blijven twee punten.
             val apart = dots[0][k] && dots[1][k]
             for (y in max(0, up[k] + 1)..min(h - 1, dn[k] - 1)) { val f = (y - up[k]).toFloat() / span; v[y * w + x] = (if (apart) max(a * (1 - 2 * f), b * (2 * f - 1)) else a * (1 - f) + b * f).roundToInt().coerceIn(0, 255).toByte() } }
+        weave(v, w, h, x0, gap, up, dn, dots)
+    }
+
+    /** Een stukje inkt op een rij naast de lijn, met hoeveel elk eind per rij naar de lijn toe opschuift. */
+    private class Bit(val l: Float, val r: Float) { var sl = 0f; var sr = 0f; var known = false; var through = false
+        /** Buigt hij naar de lijn toe steeds verder om, zoals de top van een boog? */ var bends = false
+        val mid get() = (l + r) / 2; val lean get() = (sl + sr) / 2 }
+
+    /**
+     * Binnen de lijn is niet te zien wat er van de noten liep; dat valt pas op als de lijn zachter wordt dan de noten. Een haal die schuin door de
+     * lijn gaat (een open kop, een boog) wordt hier doorgetrokken, en een boogje waarvan de top in de lijn ligt wordt dichtgemaakt.
+     */
+    private fun weave(v: ByteArray, w: Int, h: Int, x0: Int, gap: Float, up: IntArray, dn: IntArray, dots: Array<BooleanArray>) { val n = up.size
+        fun row(i: Int, d: Int): List<Bit> { val e = if (i == 0) up else dn; val out = ArrayList<Bit>(); fun at(k: Int): Int { if (k !in 0 until n) return 0; val x = x0 + k; val y = e[k] + if (i == 0) -d else d; return if (x in 0 until w && y in 0 until h) v[y * w + x].toInt() and 255 else 0 }
+            var k = 0; while (k < n) { if (at(k) < 128) { k++; continue }; var j = k; while (at(j) >= 128) j++
+                fun part(o: Int, i: Int) = ((i - HALF) / (i - o).coerceAtLeast(1)).coerceIn(0f, 1f)
+                out += Bit(k + .5f - part(at(k - 1), at(k)), j - .5f + part(at(j), at(j - 1))); k = j }
+            return out }
+        fun next(l: List<Bit>, b: Bit) = l.filter { it.l <= b.r + 3 && it.r >= b.l - 3 }.singleOrNull()
+        val bits = Array(2) { i -> val near = row(i, 0); val far = row(i, 2); val on = row(i, 4); var f = 0
+            for (b in near) { while (f < far.size && far[f].r < b.l - 3) f++; val o = far.getOrNull(f)?.takeIf { it.l <= b.r + 3 } ?: continue; if (far.getOrNull(f + 1)?.let { it.l <= b.r + 3 } == true) continue
+                b.sl = (b.l - o.l) / 2; b.sr = (b.r - o.r) / 2; b.known = true
+                next(on.subList(max(0, on.binarySearchBy(b.l - 40) { it.r }.let { if (it < 0) -it - 1 else it }), on.size).takeWhile { it.l < b.r + 40 }, o)?.let { e -> b.bends = abs(b.lean) > abs((o.mid - e.mid) / 2) * 1.3f + .1f } }
+            near }
+        /** Een open kop of de buik van een mol: het papier ertussen wordt aan de andere kant ook weer smaller. Tussen een maatstreep en een noot is dat juist andersom. */
+        fun hollow(i: Int, c: Float): Boolean { val e = if (i == 0) up else dn; val m = c.toInt(); if (m !in 0 until n) return false; val far = (gap * 1.6f).toInt()
+            fun ink(k: Int, d: Int): Boolean { val x = x0 + k; val y = e[m] + if (i == 0) -d else d; return x in 0 until w && y in 0 until h && v[y * w + x] < 0 }
+            fun wide(f: Float): Int { val d = (gap * f).roundToInt(); if (ink(m, d)) return 0; var a = 0; while (a < far && !ink(m - a, d)) a++; var b = 0; while (b < far && !ink(m + b, d)) b++; return a + b }
+            val belly = maxOf(wide(.3f), wide(.45f)); return belly in (gap * .3f).toInt()..(gap * 1.7f).toInt() && wide(.8f) < belly * .8f }
+        /** Vult op kolom k en op deel f van boven naar beneden tussen links en rechts. */
+        fun fill(from: Float, to: Float, l: (Float) -> Float, r: (Float) -> Float) { val a = min(l(from), l(to)); val b = max(r(from), r(to))
+            for (k in max(0, a.toInt() - 1)..min(n - 1, b.toInt() + 1)) { val x = x0 + k; if (x !in 0 until w) continue; val span = (dn[k] - up[k]).toFloat()
+                for (y in max(0, up[k] + 1)..min(h - 1, dn[k] - 1)) { val f = (y - up[k]) / span; if (f < from || f > to) continue
+                    val c = ((min(k + 1f, r(f)) - max(k.toFloat(), l(f))) * 255).roundToInt().coerceIn(0, 255); if (c > (v[y * w + x].toInt() and 255)) v[y * w + x] = c.toByte() } } }
+        var q = 0
+        for (a in bits[0]) { while (q < bits[1].size && bits[1][q].r < a.l - gap * 2.5f) q++
+            var z = q; while (z < bits[1].size && bits[1][z].l <= a.r + gap * 2.5f) { val b = bits[1][z++]; val m = a.mid.toInt().coerceIn(0, n - 1); if (dots[0][m] && dots[1][m]) continue
+                val over = min(a.r, b.r) - max(a.l, b.l); val thin = min(a.r - a.l, b.r - b.l)
+                if (over >= thin * .8f) { a.through = true; b.through = true; continue }
+                val span = dn[m] - up[m]; val far = abs(a.mid - b.mid); if (!a.known && !b.known) continue
+                var bad = 0f; var c = 0; if (a.known) { bad += abs(a.mid + a.lean * span - b.mid); c++ }; if (b.known) { bad += abs(b.mid + b.lean * span - a.mid); c++ }
+                if (bad / c > max(1.5f, far * .45f)) continue
+                a.through = true; b.through = true; fill(0f, 1f, { f -> a.l + (b.l - a.l) * f }, { f -> a.r + (b.r - a.r) * f }) } }
+        for (i in 0..1) for (q in 0 until bits[i].size - 1) { val p = bits[i][q]; val o = bits[i][q + 1]; if (!p.known || !o.known || p.through && o.through) continue
+            // De binnenkanten moeten naar elkaar toe lopen.
+            val open = o.l - p.r; val a = p.sr; val b = -o.sl; val close = a + b; if (open > gap * 4 || close < .3f || a < -.15f || b < -.15f) continue
+            if (open <= gap * 1.3f) { if (!hollow(i, (p.r + o.l) / 2)) continue
+                // De poten van een kruisje lopen van elkaar af; twee kruisjes naast elkaar vormen geen boog.
+                val x = bits[i].getOrNull(q - 1); val z = bits[i].getOrNull(q + 2)
+                if (x != null && x.known && p.l - x.r < gap && x.lean < -.2f && p.lean > .2f || z != null && z.known && z.l - o.r < gap && z.lean > .2f && o.lean < -.2f) continue
+            } else if (a < .12f || b < .12f || !p.bends || !o.bends) continue
+            val span = (dn[p.r.toInt().coerceIn(0, n - 1)] - up[p.r.toInt().coerceIn(0, n - 1)]).toFloat(); if (close * span * (if (open > gap * 1.3f) 2.5f else 4.5f) < open) continue
+            val mid = (p.r + o.l) / 2; fun rows(f: Float) = (if (i == 0) f else 1 - f) * span
+            fill(if (i == 0) 0f else .3f, if (i == 0) .7f else 1f, { f -> min(mid, p.l + p.sl * rows(f)) }, { f -> max(mid, o.r + o.sr * rows(f)) }) }
     }
 
     /** Vage dunne streepjes en vage puntjes halen halve inkt net niet. Die worden opgetild, anders zouden ze verdwijnen. */

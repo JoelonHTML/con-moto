@@ -29,10 +29,10 @@ import androidx.compose.ui.unit.dp
 
 /** Ronde knop met ruime tikmaat, in de stijl van het ontwerp. */
 @Composable
-fun Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, big: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, big: Boolean = false, enabled: Boolean = true, pad: androidx.compose.ui.unit.Dp? = null, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val room = LocalRoom.current
-    Button(onClick, modifier.heightIn(min = if (big) room.gap(54, 76) else room.gap(52, 60)).springy(src), enabled, CircleShape, ButtonDefaults.buttonColors(bg, fg), interactionSource = src, contentPadding = PaddingValues(horizontal = if (big) room.gap(16, 32) else room.gap(18, 24), vertical = 6.dp)) {
+    Button(onClick, modifier.heightIn(min = if (big) room.gap(54, 76) else room.gap(52, 60)).springy(src), enabled, CircleShape, ButtonDefaults.buttonColors(bg, fg), interactionSource = src, contentPadding = PaddingValues(horizontal = pad ?: if (big) room.gap(16, 32) else room.gap(18, 24), vertical = 6.dp)) {
         Text(text, style = if (big) display(room.mix(18, 25)) else body(room.mix(16, 18), 600), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
@@ -42,12 +42,25 @@ fun Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, big:
 @Composable
 fun Pills(gap: androidx.compose.ui.unit.Dp = 10.dp, content: @Composable () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 
+/** Waar je in een programma bent, voor de knoppen. */
+private data class Play(val program: Program, val here: Int, val again: Boolean, val tone: Color)
+
+@Composable
+private fun PlayButtons(p: Play, a: Color, onA: Color, b: Color, onB: Color, big: Boolean, play: () -> Unit, other: () -> Unit, edit: () -> Unit) {
+    val pad = if (big) null else BAR_PAD
+    Pill(if (p.again) "Speel verder" else "Speel", a, onA, big = big, enabled = p.program.scores.isNotEmpty(), pad = pad, onClick = play)
+    Pill("Ander programma", b, onB, big = big, pad = pad, onClick = other)
+    if (p.program.setlist != null) { if (big) Pill("Aanpassen", b, onB, big = true, onClick = edit)
+        else Box(Modifier.size(60.dp).clip(CircleShape).background(b).clickable(onClick = edit), Alignment.Center) { Icon(Icons.Default.Edit, "Aanpassen", tint = onB) } }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProgramScreen(library: Library, programs: List<Program>, current: Program?, last: String?, entrance: Entrance, choose: (String) -> Unit, onOpen: (Program, Int) -> Unit) {
     var choosing by remember { mutableStateOf(false) }; var editing by remember { mutableStateOf(false) }; var naming by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf<Score?>(null) }
-    val room = LocalRoom.current; val under = room.menu + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val room = LocalRoom.current; val under = barSpace(); val bar = LocalBar.current
     val bg by animateColorAsState(current?.let { folderColor(it.folder) } ?: Sun, tween(450), label = "map")
+    LaunchedEffect(current == null) { if (current == null) bar.parts.remove(Tab.PROGRAM) }
     Surface(Modifier.fillMaxSize(), color = bg, contentColor = Ink900) {
         if (current == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(room.gap(16, 40)).padding(bottom = if (room.low) room.menu else 0.dp), Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
             Kop("Nog geen programma", room.mix(40, 64), lines = 2)
@@ -58,6 +71,10 @@ fun ProgramScreen(library: Library, programs: List<Program>, current: Program?, 
             // Meteen op de goede plek beginnen: dan weet de staaf waar hij naar terug moet krimpen.
             val list = remember(current.id) { LazyListState(if (here > 5) here - 2 else 0) }
             LaunchedEffect(current.id) { delay(1200); entrance.shown = current.id }
+            val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+            LaunchedEffect(current.scores, staffInk, Improver.left) { delay(1500); current.scores.forEach { s -> try { Cover.prepare(ctx, library, s) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Cover", s.id, e) } } }
+            val play by rememberUpdatedState(Play(current, here, last != null, bg)); val open by rememberUpdatedState(onOpen)
+            InBar(Tab.PROGRAM) { BarPart(side = { Pills { PlayButtons(play, play.tone, Ink900, Ink500, Color.White, false, { open(play.program, play.here) }, { choosing = true }) { editing = true } } }) }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val full = minOf(maxWidth - room.gap(14, 36) * 2, 980.dp)
                 LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = room.gap(16, 48), bottom = under + 26.dp), verticalArrangement = Arrangement.spacedBy(room.gap(8, 12)), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -67,17 +84,13 @@ fun ProgramScreen(library: Library, programs: List<Program>, current: Program?, 
                             Kop(current.name, if (current.name.length <= 9) room.mix(60, 116) else if (current.name.length <= 16) room.mix(46, 76) else room.mix(34, 52), lines = 2)
                             val n = current.scores.getOrNull(here)?.let { it.named }
                             Text(if (current.scores.isEmpty()) "Nog geen stukken" else "${if (current.scores.size == 1) "1 stuk" else "${current.scores.size} stukken"}${if (last != null && n != null) ", verder bij ${n.title}" else ""}", Modifier.padding(top = 6.dp, bottom = room.gap(12, 20)), style = body(room.mix(16, 20), 500))
-                            Pills {
-                                Pill(if (last != null) "Speel verder" else "Speel", Ink900, Color.White, big = true, enabled = current.scores.isNotEmpty()) { onOpen(current, here) }
-                                Pill("Ander programma", Color.White, Ink900, big = true) { choosing = true }
-                                if (current.setlist != null) Pill("Aanpassen", Color.White, Ink900, big = true) { editing = true }
-                            }
+                            if (!room.reach) Pills { PlayButtons(play, Ink900, Color.White, Color.White, Ink900, true, { open(current, here) }, { choosing = true }) { editing = true } }
                         }
                     }
                     itemsIndexed(current.scores, key = { i, s -> "$i-${s.id}" }) { i, s ->
                         // Elke staaf iets korter, zoals bij een xylofoon. Op een smal scherm minder, want de titels hebben de breedte nodig.
                         val part = 1f - room.mix(12, 40) / 100f * i / maxOf(current.scores.size - 1, 11)
-                        ProgramBar(library, s, i, i == here, bg, Modifier.width(full * part).dropIn(if (here > 5) (i - here + 3).coerceAtLeast(0) else i, current.id, remember(current.id) { entrance.shown != current.id }).grow("p$i"), { menu = s }) { onOpen(current, i) }
+                        ProgramBar(library, s, i, i == here, bg, Modifier.width(full * part).dropIn(if (here > 5) (i - here + 3).coerceAtLeast(0) else i, current.id, remember(current.id) { entrance.shown != current.id }).grow("p$i", if (i == here) Color.White else Ink900, if (i == here) Ink900 else Color.White), { menu = s }) { onOpen(current, i) }
                     }
                 }
                 Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(bg))
@@ -117,7 +130,7 @@ private fun ProgramBar(library: Library, s: Score, i: Int, lit: Boolean, hole: C
             if (!slim) n.part?.let { Text(it, Modifier.padding(start = 12.dp), color = fg, style = body(17, 500), maxLines = 1) }
             Spacer(Modifier.width(after)); Box(Modifier.size(dot).background(hole, CircleShape))
         }
-        if (lit) FirstNotes(library, s, Modifier.padding(start = dot + num + after, end = dot + after, top = 8.dp).fillMaxWidth().height(room.gap(54, 74)))
+        if (lit) FirstNotes(library, s, Modifier.padding(start = dot + num + after, end = dot + after, top = 8.dp).fillMaxWidth().height(room.gap(54, 74)).notesOf("p$i"))
     }
 }
 

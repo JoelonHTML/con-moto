@@ -10,7 +10,10 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.util.SizeF
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +27,9 @@ import kotlin.math.roundToInt
 
 val FULL = RectF(0f, 0f, 1f, 1f)
 
+/** Hoe sterk de balklijnen op een verbeterd blad zijn: 1 is vol zwart. */
+var staffInk by mutableFloatStateOf(1f)
+
 /** Een geopende pdf. PdfRenderer kan maar een pagina tegelijk aan, dus alles loopt over een enkele wachtrij. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PdfDoc private constructor(private val renderer: PdfRenderer, private val store: File?, private val keep: List<String>) {
@@ -34,23 +40,24 @@ class PdfDoc private constructor(private val renderer: PdfRenderer, private val 
 
     /** Staat "Scan verbeteren" aan voor dit stuk? */
     var clean = false
-    private data class Key(val page: Int, val width: Int, val region: RectF, val plan: CleanPage?)
+    private data class Key(val page: Int, val width: Int, val region: RectF, val plan: CleanPage?, val lines: Float)
+    private fun key(page: Int, width: Int, region: RectF, plan: CleanPage?, lines: Float) = Key(page, width, region, plan, if (plan == null) 1f else lines)
     private val cache = object : LruCache<Key, Bitmap>(Device.budget.cacheKb) {
         override fun sizeOf(key: Key, value: Bitmap) = value.byteCount / 1024
     }
     private val inkBounds = ConcurrentHashMap<Int, RectF>()
 
     fun aspect(page: Int, r: RectF) = (sizes[page].width * r.width()) / (sizes[page].height * r.height())
-    fun cached(page: Int, width: Int, region: RectF, plan: CleanPage? = null): Bitmap? = cache.get(Key(page, width, region, plan))
+    fun cached(page: Int, width: Int, region: RectF, plan: CleanPage? = null, lines: Float = staffInk): Bitmap? = cache.get(key(page, width, region, plan, lines))
 
     /** Tekent [region] van een pagina; met [plan] is dat een stuk van het verbeterde blad. [store] uit voor een los stukje dat niet in de voorraad hoeft. */
-    suspend fun render(page: Int, width: Int, region: RectF, plan: CleanPage? = null, store: Boolean = true): Bitmap? {
+    suspend fun render(page: Int, width: Int, region: RectF, plan: CleanPage? = null, store: Boolean = true, lines: Float = staffInk): Bitmap? {
         if (page !in 0 until count || width <= 0) return null
-        cached(page, width, region, plan)?.let { return it }
+        cached(page, width, region, plan, lines)?.let { return it }
         return withContext(lane) {
             if (closed) return@withContext null
             val w = Device.budget.width(width, 1 / aspect(page, region))
-            cached(page, width, region, plan) ?: (try { make(page, w, region, plan) } catch (e: OutOfMemoryError) { cache.evictAll(); make(page, (w / 2).coerceAtLeast(1), region, plan) }).also { if (store) cache.put(Key(page, width, region, plan), it) }
+            cached(page, width, region, plan, lines) ?: (try { make(page, w, region, plan, lines) } catch (e: OutOfMemoryError) { cache.evictAll(); make(page, (w / 2).coerceAtLeast(1), region, plan, lines) }).also { if (store) cache.put(key(page, width, region, plan, lines), it) }
         }
     }
 
@@ -64,16 +71,21 @@ class PdfDoc private constructor(private val renderer: PdfRenderer, private val 
         }
     }
 
-    private fun make(page: Int, width: Int, r: RectF, plan: CleanPage?): Bitmap = when (plan?.kind) {
+    private fun make(page: Int, width: Int, r: RectF, plan: CleanPage?, lines: Float = 1f): Bitmap = when (plan?.kind) {
         null -> draw(page, width, r)
         CleanPage.Kind.VORMEN -> { val h = (width / aspect(page, r)).roundToInt().coerceAtLeast(1)
             Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888).also { b -> b.eraseColor(Color.WHITE); val c = Canvas(b); val all = RectF(0f, 0f, width.toFloat(), h.toFloat())
                 val (ink, tint) = drawers.getOrPut(plan) { ShapesDraw(plan.shapes!!) to plan.tint?.let(::ShapesDraw) }
-                tint?.draw(c, r, all, colors = plan.colors); ink.draw(c, r, all) } }
-        CleanPage.Kind.ORIGINEEL -> draw(page, width, r).also { erase(it, r, plan.erase) }
-        CleanPage.Kind.PAPIER -> cleaned(page, minOf(width, Device.budget.cleanWidth), r).also { erase(it, r, plan.erase) }
+                tint?.draw(c, r, all, colors = plan.colors); ink.draw(c, r, all, lines = lines) } }
+        CleanPage.Kind.ORIGINEEL -> draw(page, width, r).also { erase(it, r, plan.erase); soften(it, r, plan, lines) }
+        CleanPage.Kind.PAPIER -> cleaned(page, minOf(width, Device.budget.cleanWidth), r).also { erase(it, r, plan.erase); soften(it, r, plan, lines) }
     }
     private val drawers = HashMap<CleanPage, Pair<ShapesDraw, ShapesDraw?>>()
+
+    private val veils = HashMap<CleanPage, ShapesDraw>()
+    /** Een blad met zijn eigen tekening: doorschijnend wit over de kale balklijnen. */
+    private fun soften(b: Bitmap, r: RectF, plan: CleanPage, lines: Float) { if (lines >= 1f || plan.bare == null) return
+        veils.getOrPut(plan) { ShapesDraw(plan.bare) }.draw(Canvas(b), r, RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()), Color.WHITE, lines = 1 - lines) }
 
     /** Overbodige tekst eraf, net iets ruimer zodat er geen grijze rand blijft staan. */
     private fun erase(b: Bitmap, r: RectF, rects: FloatArray) { if (rects.isEmpty()) return
@@ -85,18 +97,22 @@ class PdfDoc private constructor(private val renderer: PdfRenderer, private val 
     val plans = mutableStateMapOf<Int, CleanPage>()
     private val work = Mutex()
     private fun plain(b: Bitmap) = CleanPage(CleanPage.Kind.PAPIER, null, null, IntArray(0), Warp.none(b.width, b.height), FloatArray(0))
-    private fun file(page: Int) = store?.let { File(it, "$page.blad") }
+    private fun file(page: Int) = store?.let { CleanPage.file(it, page) }
 
     /** Een eerder berekend blad van schijf, zonder rekenwerk. */
     suspend fun stored(page: Int): CleanPage? = withContext(Dispatchers.IO) { file(page)?.takeIf { it.exists() }?.let { f -> runCatching { f.inputStream().buffered(1 shl 16).use(CleanPage::read) }.getOrNull() } }
 
     /** Het verbeterde blad; de eerste keer duurt dat een paar seconden. Lukt het niet, dan krijgt het blad alleen wit papier. Null als het stuk intussen dicht is. */
-    suspend fun improve(page: Int): CleanPage? { plans[page]?.let { return it }; stored(page)?.let { return it }
-        return work.withLock { stored(page) ?: withContext(Dispatchers.Default) {
+    suspend fun improve(page: Int, on: kotlin.coroutines.CoroutineContext = Dispatchers.Default): CleanPage? { plans[page]?.let { return it }; stored(page)?.let { return it }
+        return work.withLock { stored(page) ?: withContext(on) {
             val b = withContext(lane) { if (closed) null else draw(page, WIDTH, FULL) } ?: return@withContext null
             try { val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
-                Engine.run(px, b.width, b.height, PageWords.read(b), page, keep).also { r -> file(page)?.let { f -> val ok = runCatching { f.parentFile?.mkdirs(); val t = File(f.path + ".tmp"); t.outputStream().buffered(1 shl 16).use(r::write); t.renameTo(f) }; if (ok.isFailure) File(f.path + ".tmp").delete() } }
+                Engine.run(px, b.width, b.height, PageWords.read(b), page, keep).also { r -> file(page)?.let { f -> val t = File("${f.path}.${System.nanoTime()}.tmp"); val ok = runCatching { f.parentFile?.mkdirs(); t.outputStream().buffered(1 shl 16).use(r::write); t.renameTo(f) }; if (ok.isFailure) t.delete() } }
             } catch (e: OutOfMemoryError) { cache.evictAll(); plain(b) } catch (e: RuntimeException) { android.util.Log.w("Engine", "Blad $page niet verbeterd", e); plain(b) } finally { b.recycle() } } } }
+
+    /** Een blad zoals het in de pdf staat, met wat erop te lezen valt. */
+    suspend fun study(page: Int, use: (IntArray, Int, Int, List<Word>) -> Unit) { val b = withContext(lane) { if (closed) null else draw(page, WIDTH, FULL) } ?: return
+        try { val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }; use(px, b.width, b.height, PageWords.read(b)) } finally { b.recycle() } }
 
     /** Wat er boven aan de eerste bladzijde staat. */
     suspend fun heading(): Heading? { val b = withContext(lane) { if (closed) null else draw(0, WIDTH, FULL) } ?: return null

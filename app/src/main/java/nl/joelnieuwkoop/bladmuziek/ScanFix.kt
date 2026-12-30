@@ -36,12 +36,14 @@ object ScanFix {
         val pageW = w / (right - left); val pageH = h / (bottom - top)
         val paper = Paper(px, w, h, max(12, (pageW / 45).toInt())); val raw = paper.ink(px)
         val strong = strong(raw); val noise = noise(raw)
-        val staves = StaffFinder(raw, w, h, pageW, strong).find()
+        var staves = StaffFinder(raw, w, h, pageW, strong).find()
         // Zonder balken en met veel tussentonen is het een omslag of foto: niet aankomen.
         if (staves.isEmpty() && (raw.count { (it.toInt() and 255) in 30..strong * 3 / 4 } > raw.size * .12f || px.count { lum(it) in 40..165 } > px.size * .3f)) return Page(w, h, raw, raw, staves, Mode.SCHOON, 0, null, paper, true)
         if (staves.isEmpty()) return Page(w, h, gentle(raw, noise, strong), raw, staves, if (noise < 2) Mode.SCHOON else Mode.VOORZICHTIG, 0, null, paper)
         val tidy = measure(raw, w, h, staves) && paper.white
         if (tidy) return Page(w, h, raw, raw, staves, Mode.SCHOON, 0, null, paper)
+        // Eerst de strepen van de scanner weg, daarna opnieuw kijken waar de balken precies lopen.
+        if (left <= 0f && top <= 0f && right >= 1f && bottom >= 1f && Scratches.wipe(raw, w, h, staves, noise) > 0) { val again = StaffFinder(raw, w, h, pageW, strong).find(); if (again.size >= staves.size) { staves = again; measure(raw, w, h, staves) } }
         val gap = staves.map { it.gap }.sorted().let { it[it.size / 2] }
         for (s in staves) holes(raw, w, h, s, strong)
         val ink = raw.copyOf(); smooth(ink, w, h)

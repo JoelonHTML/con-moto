@@ -1,6 +1,13 @@
 package nl.joelnieuwkoop.bladmuziek
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import android.content.Intent
@@ -47,8 +54,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +74,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nl.joelnieuwkoop.bladmuziek.gesture.Gesture
 import nl.joelnieuwkoop.bladmuziek.gesture.WinkController
+import nl.joelnieuwkoop.bladmuziek.oefenen.*
+
 import java.io.File
 import kotlin.math.abs
 
@@ -83,9 +94,9 @@ fun ReaderScreen(
 ) {
     var doc by remember { mutableStateOf<PdfDoc?>(null) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { PdfDoc.open(library.file(score), library.improved(score.id), (library.score(score.id) ?: score).named.let { listOfNotNull(it.title, it.part, it.by) }) }.onSuccess { it.clean = library.score(score.id)?.clean == true
+    LaunchedEffect(Unit) { runCatching { PdfDoc.open(library.file(score), library.improved(score.id), (library.score(score.id) ?: score).keep) }.onSuccess { it.clean = library.score(score.id)?.clean == true
         // Wat al eens verbeterd is meteen klaarzetten, zodat het blad niet verspringt.
-        if (it.clean) for (p in setOf(0, it.count - 1)) it.stored(p)?.let { c -> it.plans[p] = c }; doc = it }.onFailure { failed = true } }
+        if (it.clean) for (p in setOf(0, 1, it.count - 1)) it.stored(p)?.let { c -> it.plans[p] = c }; doc = it }.onFailure { failed = true } }
     DisposableEffect(Unit) { onDispose { doc?.close() } }
     BackHandler(onBack = onClose)
     val d = doc
@@ -94,7 +105,7 @@ fun ReaderScreen(
     } else Reader(d, score, library, prefs, wink, keys, position, startAtEnd, upNext, onNextScore, onPrevScore, onTrain, onClose)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Reader(
     doc: PdfDoc, score: Score, library: Library, prefs: ViewPrefs, wink: WinkController, keys: SharedFlow<Int>,
@@ -106,13 +117,20 @@ private fun Reader(
     var bars by remember { mutableStateOf(false) }
     val accent = folderColor(score.folder); val named = (library.score(score.id) ?: score).let { s -> remember(s) { s.named } }
     var pen by remember { mutableStateOf(prefs.pen) }
-    // Een vinger tekent alleen zolang de knoppen in beeld zijn; anders kun je niet meer bladeren.
-    val hand = if (bars) pen else pen.copy(finger = false)
+    // Zodra je tekens gaat zetten: opzoeken hoe ze in dit stuk gedrukt staan.
+    if (bars && pen.tool == Tool.STAMP) LaunchedEffect(Unit) { runCatching { Letters(ctx.applicationContext, library).learn(score, doc, st.page) { st.style = it } }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; android.util.Log.w("Letters", "Tekens niet gevonden", it) } }
+    // Een vinger tekent alleen zolang de tekenbalk openstaat; anders kun je niet meer bladeren.
+    var drawing by remember { mutableStateOf(false) }; LaunchedEffect(bars) { if (!bars) drawing = false }
+    val hand = if (bars && drawing) pen else pen.copy(finger = false)
     var sheet by remember { mutableStateOf(false) }
     var auto by remember { mutableStateOf(false) }
     var seconds by remember { mutableIntStateOf(score.seconds) }
     var mistake by remember { mutableStateOf<Gesture?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+
+    val desk = remember { Desk(ctx.applicationContext, library.practice, score.id) }; var practising by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { desk.close() } }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { desk.quiet() }
 
     // Opslaan: kort na de laatste streep, en altijd bij het sluiten of wegklikken.
     fun saveNow() { if (dirty > 0) library.writeInk(score.id, st.ink.toMap()) }
@@ -120,7 +138,13 @@ private fun Reader(
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { saveNow() }
     DisposableEffect(Unit) { onDispose { saveNow() } }
 
-    DisposableEffect(bars) {
+    /** Verbeterd of origineel, alleen voor dit stuk; de app onthoudt het. */
+    fun improve(on: Boolean) { st.changeClean(on); library.score(score.id)?.let { library.update(it.copy(clean = on)) } }
+
+    val stage = LocalStage.current; DisposableEffect(stage) { val look = { st.views[st.page]?.takeIf { st.zoom <= 1.02f } }; stage?.reader = look; onDispose { if (stage?.reader === look) stage.reader = null } }
+    // Pas als het blad er staat: anders verspringt het menu terwijl de staaf nog groeit.
+    val still = stage?.busy != true
+    DisposableEffect(bars, still) { if (!still) return@DisposableEffect onDispose {}
         val c = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         c?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         c?.hide(WindowInsetsCompat.Type.systemBars())
@@ -129,13 +153,15 @@ private fun Reader(
 
     BoxWithConstraints(Modifier.fillMaxSize().background(prefs.sheet).windowInsetsPadding(WindowInsets.captionBar)) {
         val land = maxWidth > maxHeight; val room = LocalRoom.current; val nextBar = room.gap(58, 72)
-        val px = androidx.compose.ui.platform.LocalDensity.current; var topH by remember { mutableIntStateOf(0) }; var penH by remember { mutableIntStateOf(0) }   // gemeten hoogte van de balken
+        val px = androidx.compose.ui.platform.LocalDensity.current; var penH by remember { mutableIntStateOf(0) }   // gemeten hoogte van de balk onderin
         // Wat je in de lezer kiest geldt voor dit stuk; anders telt wat er in Instellingen staat.
         val own = library.score(score.id) ?: score; val crop = own.crop ?: prefs.crop
         val mode = (if (land) own.landscape else own.portrait) ?: prefs.mode(land)
         fun setMode(m: ViewMode) { library.score(score.id)?.let { library.update(if (land) it.copy(landscape = m) else it.copy(portrait = m)) } }
         val vw = constraints.maxWidth.toFloat()
-        val vh = constraints.maxHeight - if (upNext != null) with(px) { nextBar.toPx() } else 0f
+        // De balk van metronoom of opname krijgt een eigen plek, zodat hij geen noten bedekt.
+        val strip = if (desk.strip) StripHeight else 0.dp
+        val vh = constraints.maxHeight - with(px) { (strip + if (upNext != null) nextBar else 0.dp).toPx() }
 
         // Via State lezen: camera, pedaal en aanraking houden deze functies langer vast dan een hertekening.
         val modeNow by rememberUpdatedState(mode); val landNow by rememberUpdatedState(land)
@@ -151,6 +177,11 @@ private fun Reader(
         LaunchedEffect(wink.error) { wink.error?.let { message = it } }
         LaunchedEffect(message) { if (message != null) { delay(3000); message = null } }
         LaunchedEffect(Unit) { keys.collect { if (it > 0 != prefs.pedalSwap) nextNow() else backNow() } }
+
+        // Omslaan met de opname mee. Wat je zelf doet gaat voor.
+        val shown = remember { intArrayOf(-1) }
+        LaunchedEffect(Unit) { snapshotFlow { Turn(0, st.page, st.half) }.collect { if (it.place != shown[0]) desk.touched(); shown[0] = -1 } }
+        LaunchedEffect(desk.tape.playing) { if (!desk.tape.playing) { if (desk.learning) desk.learned() } else while (true) { desk.step(st.page, st.half)?.let { t -> shown[0] = t.place; st.show(t.page, t.half, modeNow) }; delay(50) } }
 
         // Witranden: eerst de pagina's in beeld, dan de buren.
         LaunchedEffect(crop, st.page) {
@@ -173,7 +204,8 @@ private fun Reader(
                 if (abs(p - st.page) < 3) doc.render(p, if (mode == ViewMode.SCROLL) vw.toInt() else fit(p, r, if (mode == ViewMode.TWO) vw / 2 - 3 else vw, vh).toInt(), r, c); doc.plans[p] = c }
         }
         // Buurpagina's vast klaarzetten, zodat omslaan direct is.
-        LaunchedEffect(st.page, st.half, mode, crop, st.crops.size, land, st.clean, doc.plans.size) {
+        LaunchedEffect(st.page, st.half, mode, crop, st.crops.size, land, st.clean, doc.plans.size, staffInk) {
+            if (sheet) delay(400)   // tijdens het schuiven aan de balk eerst het blad zelf
             if (mode == ViewMode.SCROLL) return@LaunchedEffect
             val bw = if (mode == ViewMode.TWO) vw / 2 - 3 else vw
             for (o in Device.budget.ahead) {
@@ -206,28 +238,30 @@ private fun Reader(
                         if (c.isConsumed || (c.position - d.position).getDistance() > viewConfiguration.touchSlop) break
                         if (!c.pressed) { if (c.uptimeMillis - d.uptimeMillis < 400 && !PenWatch.palm(d.uptimeMillis)) when { prefs.tap && d.position.x > vw * .68f -> nextNow(); prefs.tap && d.position.x < vw * .32f -> backNow(); else -> bars = !bars }; break } }
                 }
-            }, st.list, contentPadding = PaddingValues(bottom = if (upNext != null) nextBar else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            }, st.list, contentPadding = PaddingValues(bottom = strip + if (upNext != null) nextBar else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(doc.count) { p ->
                     LaunchedEffect(crop) { if (crop && p !in st.crops) st.crops[p] = doc.contentBounds(p) }
                     PageView(st, p, region(p), hand, prefs.dark, Modifier.fillMaxWidth().aspectRatio(doc.aspect(p, region(p))), prefs.cream)
                 }
             }
-        } else Box(Modifier.fillMaxSize().pointerInput(vw, vh) {
+        } else Box(Modifier.fillMaxSize().padding(bottom = strip).pointerInput(vw, vh) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (down.type.isPen() || down.isConsumed) return@awaitEachGesture
-                var multi = false; var dx = 0f; var dy = 0f; var t = down.uptimeMillis
+                val whole = st.zoom <= 1.02f; var pinch = 1f; var multi = false; var dx = 0f; var dy = 0f; var t = down.uptimeMillis
                 while (true) {
                     val e = awaitPointerEvent(); if (e.changes.any { it.isConsumed }) return@awaitEachGesture
                     if (e.changes.count { it.pressed } > 1) multi = true
                     if (multi) {
                         val z = (st.zoom * e.calculateZoom()).coerceIn(1f, 5f); val p = e.calculatePan()
                         st.zoom = z; pan(st, p.x, p.y, vw, vh)
+                        // Een heel blad nog kleiner knijpen: terug naar het menu. Het blad krimpt al een beetje mee.
+                        if (whole) { pinch = (pinch * e.calculateZoom()).coerceIn(.2f, 5f); st.squeeze = if (z <= 1.02f) (1 - (1 - pinch) * .4f).coerceIn(.75f, 1f) else 1f }
                     } else e.changes.first().positionChange().let { dx += it.x; dy += it.y; if (st.zoom > 1.02f) pan(st, it.x, it.y, vw, vh) }
                     t = e.changes.first().uptimeMillis
                     if (e.changes.none { it.pressed }) break
                 }
-                if (multi) { if (st.zoom < 1.05f) st.resetZoom(); return@awaitEachGesture }
+                if (multi) { if (whole && st.zoom <= 1.02f && pinch < .72f) { onClose(); return@awaitEachGesture }; scope.launch { st.unsqueeze() }; if (st.zoom < 1.05f) st.resetZoom(); return@awaitEachGesture }
                 if (PenWatch.palm(down.uptimeMillis)) return@awaitEachGesture
                 val swipe = 56.dp.toPx()
                 when {
@@ -239,7 +273,7 @@ private fun Reader(
                     }
                 }
             }
-        }.graphicsLayer { scaleX = st.zoom; scaleY = st.zoom; translationX = st.panX; translationY = st.panY }, if (land) Alignment.Center else Alignment.TopCenter) {
+        }.graphicsLayer { scaleX = st.zoom * st.squeeze; scaleY = scaleX; translationX = st.panX; translationY = st.panY }, if (land) Alignment.Center else Alignment.TopCenter) {
             when (mode) {
                 ViewMode.TWO -> Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     Fitted(st.spread, region(st.spread), vw / 2 - 3, vh)
@@ -269,43 +303,40 @@ private fun Reader(
             }
         }
 
-        AnimatedVisibility(st.clean && st.page !in doc.plans, Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp), fadeIn(), fadeOut()) {
+        AnimatedVisibility(st.clean && st.page !in doc.plans, Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp + if (bars) with(px) { penH.toDp() } else 0.dp), fadeIn(), fadeOut()) {
             Surface(color = accent, contentColor = Ink900, shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) { Text("Blad wordt verbeterd", Modifier.padding(18.dp, 10.dp), style = body(16, 600)) }
         }
 
-        // ---- balken ----
-        AnimatedVisibility(bars, Modifier.align(Alignment.TopCenter), slideInVertically(spring(.8f, 700f)) { -it } + fadeIn(), slideOutVertically { -it } + fadeOut()) {
-            Surface(Modifier.fillMaxWidth(), color = accent, contentColor = Ink900) {
-                // Is er naast de knoppen te weinig plek voor de titel, dan komen de knoppen eronder.
-                val two = maxWidth < (if (mode == ViewMode.SCROLL) 640.dp else 460.dp) * room.font
-                val actions: @Composable () -> Unit = {
-                    if (mode == ViewMode.SCROLL) Pill(if (auto) "Pauze" else "Meescrollen", Color.White, Ink900) { auto = !auto }
-                    IconButton({
-                        scope.launch {
-                            runCatching {
-                                val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
-                                val f = File(dir, score.title.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").take(80) + " (aantekeningen).pdf"); val copy = st.ink.toMap()
-                                withContext(Dispatchers.IO) { f.outputStream().use { PdfExport.export(library.file(score), copy, it) } }
-                                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Kopie met aantekeningen"))
-                            }.onFailure { android.util.Log.e("Export", "mislukt", it); message = "Exporteren is niet gelukt" }
-                        }
-                    }, Modifier.size(48.dp)) { Icon(Icons.Default.Share, "Kopie met aantekeningen delen") }
-                    Pill("Weergave", Ink900, Color.White) { sheet = true }
+        // ---- balk ----
+        fun share() { scope.launch {
+            runCatching {
+                val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
+                val f = File(dir, score.title.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").take(80) + " (aantekeningen).pdf"); val copy = st.ink.toMap()
+                withContext(Dispatchers.IO) { f.outputStream().use { PdfExport.export(library.file(score), copy, it) } }
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Kopie met aantekeningen"))
+            }.onFailure { android.util.Log.e("Export", "mislukt", it); message = "Exporteren is niet gelukt" }
+        } }
+        // Alles zit onderin, binnen bereik van je hand. Tekenen neemt de plek van de knoppen over, zodat er zo veel mogelijk muziek zichtbaar blijft.
+        AnimatedVisibility(bars, Modifier.align(Alignment.BottomCenter), slideInVertically(spring(.72f, 500f)) { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
+            AnimatedContent(drawing, Modifier.onSizeChanged { penH = it.height }, { (slideInVertically(spring(.8f, 600f)) { it / 3 } + fadeIn(tween(160))) togetherWith fadeOut(tween(110)) using SizeTransform(false) }, Alignment.BottomCenter, "balk") { d ->
+                if (d) PenBar(Modifier, pen, { pen = it; prefs.changePen(it) }, st, accent) { bars = false }
+                else {
+                    val here = "pagina ${st.page + 1} van ${doc.count}"   // smal: de pagina vooraan, zodat die niet wegvalt
+                    Dock(accent, listOfNotNull(named.number, named.title).joinToString("  "), (if (room.slim) listOfNotNull(here, position, named.part) else listOfNotNull(position, named.part, here)).joinToString(", "), onClose,
+                        { scope.launch { if (!st.back(modeNow, landNow)) prevScore?.invoke() } }, { scope.launch { if (!st.next(modeNow, landNow)) nextScore?.invoke() } },
+                        listOfNotNull(
+                            Act("Tekenen", Icons.Default.Edit) { drawing = true },
+                            Act("Oefenen", Icons.Default.Timer) { practising = true },
+                            // De naam zegt wat je nu ziet; het blad zelf verandert meteen mee.
+                            Act(if (st.clean) "Verbeterd" else "Origineel", Icons.Default.AutoFixHigh, st.clean) { improve(!st.clean) },
+                            Act(if (prefs.dark) "Licht" else "Donker", if (prefs.dark) Icons.Default.LightMode else Icons.Default.DarkMode) { prefs.changeDark(!prefs.dark) },
+                            if (mode == ViewMode.SCROLL) Act(if (auto) "Pauze" else "Meescrollen", if (auto) Icons.Default.Pause else Icons.Default.KeyboardDoubleArrowDown, auto) { auto = !auto } else null,
+                            Act("Weergave", Icons.Default.Tune) { sheet = true },
+                            Act("Delen", Icons.Default.Share, say = "Kopie met aantekeningen delen", click = ::share)))
                 }
-                Column(Modifier.fillMaxWidth().onSizeChanged { topH = it.height }.padding(room.gap(4, 10), room.gap(6, 10), room.gap(10, 16), room.gap(6, 10))) { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IconButton(onClose, Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Terug") }
-                    Column(Modifier.weight(1f)) {
-                        Text(listOfNotNull(named.number, named.title).joinToString("  "), style = display(room.mix(20, 26), 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val here = "pagina ${st.page + 1} van ${doc.count}"   // smal: de pagina vooraan, zodat die niet wegvalt
-                        Text((if (room.slim) listOfNotNull(here, position, named.part) else listOfNotNull(position, named.part, here)).joinToString(", "), style = body(room.mix(14, 16), 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (!two) actions()
-                }
-                if (two) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.End), Alignment.CenterVertically) { actions() } }
             }
         }
-        AnimatedVisibility(bars, Modifier.align(Alignment.BottomCenter), slideInVertically(spring(.72f, 500f)) { it } + fadeIn(), slideOutVertically { it } + fadeOut()) { PenBar(Modifier.onSizeChanged { penH = it.height }, pen, { pen = it; prefs.changePen(it) }, st, accent) { bars = false } }
 
         // ---- hierna en bladwijzer ----
         val atEnd = when (mode) { ViewMode.TWO -> st.spread + 2 >= doc.count; ViewMode.SCROLL -> !st.list.canScrollForward; ViewMode.HALF -> st.page == doc.count - 1 && (!land || st.half); else -> st.page == doc.count - 1 }
@@ -315,17 +346,24 @@ private fun Reader(
             repeat(doc.count) { Box(Modifier.weight(1f).fillMaxWidth().background(androidx.compose.animation.animateColorAsState(if (it in on) accent else Color(0x33807A90), label = "blad").value, CircleShape)) }
         }
 
+        // ---- oefenen ----
+        if (desk.metronome.on) BeatEdge(desk, accent, !bars)
+        val nextShown = upNext != null && atEnd && !bars && st.zoom <= 1.02f
+        AnimatedVisibility(desk.strip, Modifier.align(Alignment.BottomCenter).padding(bottom = if (bars) with(px) { penH.toDp() } else if (nextShown) nextBar else 0.dp), slideInVertically(spring(.8f, 500f)) { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
+            PracticeStrip(desk, accent, Modifier) { desk.tool = if (desk.metronome.on) Kind.BEAT else Kind.TAPE; practising = true } }
+        if (practising) PracticeSheet(desk, { Turn(0, st.page, st.half) }) { practising = false; if (desk.metronome.on || desk.tape.playing) bars = false; if (desk.learning) message = "Sla om zoals je altijd doet, de app onthoudt het" }
+
         // ---- knipoog ----
-        if (wink.enabled && wink.model != null) WinkDot(wink, accent, Modifier.align(Alignment.TopEnd).padding(top = if (bars) with(px) { topH.toDp() } + 16.dp else 14.dp, end = 16.dp))
+        if (wink.enabled && wink.model != null) WinkDot(wink, accent, Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp))
         mistake?.let { g ->
             ElevatedAssistChip(onClick = {
                 mistake = null
                 if (g == Gesture.NEXT) backNow() else nextNow()
                 scope.launch { wink.learnFromMistake(); message = "Onthouden: dit was geen knipoog" }
             }, label = { Text("Dat was geen knipoog", Modifier.padding(8.dp)) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, null) },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = if (bars) with(px) { penH.toDp() } + 8.dp else 100.dp))
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = strip + if (bars) with(px) { penH.toDp() } + 8.dp else 100.dp))
         }
-        message?.let { Surface(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (bars) with(px) { penH.toDp() } + 8.dp else 100.dp), RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.inverseSurface) { Text(it, Modifier.padding(16.dp, 10.dp)) } }
+        message?.let { Surface(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = strip + if (bars) with(px) { penH.toDp() } + 8.dp else 100.dp), RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.inverseSurface) { Text(it, Modifier.padding(16.dp, 10.dp)) } }
 
         if (sheet) ModalBottomSheet({ sheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = room.gap(16, 28)).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -340,9 +378,10 @@ private fun Reader(
                     Slider(seconds.toFloat(), { seconds = (it / 5).toInt() * 5 }, valueRange = 30f..1200f, onValueChangeFinished = { library.score(score.id)?.let { library.update(it.copy(seconds = seconds)) } })
                 }
                 SwitchRow("Witranden wegsnijden", "Alleen voor dit stuk: de noten worden groter", crop) { on -> library.score(score.id)?.let { library.update(it.copy(crop = on)) } }
-                SwitchRow("Scan verbeteren", "Alleen voor dit stuk: strakke noten en lijnen, rechtgezet, zonder vlekken en overbodige tekst", st.clean) { on -> st.changeClean(on); library.score(score.id)?.let { library.update(it.copy(clean = on)) } }
+                SwitchRow("Scan verbeteren", "Alleen voor dit stuk: strakke noten en lijnen, rechtgezet, zonder vlekken en overbodige tekst", st.clean, ::improve)
                 if (own.ownView) OutlinedButton({ auto = false; library.score(score.id)?.let { library.update(it.copy(portrait = null, landscape = null, crop = null)) }; st.goTo(st.page) }) { Text("Weergave zoals in Instellingen") }
                 Text("Voor alle stukken", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium)
+                StaffStrength(prefs)
                 SwitchRow("Crème papier", "Warmer en rustiger dan wit", prefs.cream, prefs::changeCream)
                 SwitchRow("Donkere stand", "Lichte noten op zwart, voor een donkere kerk of zaal", prefs.dark, prefs::changeDark)
                 SwitchRow("Omslaan met knipoog", if (wink.model == null) "Nog niet getraind" else "Rechts is volgende, links is terug", wink.enabled && wink.model != null) { if (wink.model == null) { sheet = false; onTrain() } else wink.changeEnabled(it) }
@@ -351,6 +390,53 @@ private fun Reader(
         }
     }
 }
+
+private class Act(val name: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val on: Boolean = false, val say: String? = null, val click: () -> Unit)
+
+/** De balk onderin: terug, waar je bent en bladeren, met daaronder alle knoppen op een rij. Wordt het smal, dan worden het twee rijen. */
+@Composable
+private fun Dock(accent: Color, title: String, sub: String, onClose: () -> Unit, back: () -> Unit, next: () -> Unit, acts: List<Act>) { val room = LocalRoom.current; val pad = room.gap(8, 14)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(room.gap(8, 20)), Alignment.Center) {
+        val free = minOf(maxWidth, 1000.dp) - pad * 2
+        // Tikken naast een knop mag het blad niet raken: dan zou de balk weer verdwijnen.
+        Surface(Modifier.widthIn(max = 1000.dp), RoundedCornerShape(room.gap(22, 30)), accent, Ink900, shadowElevation = 6.dp) {
+            Column(Modifier.padding(pad), Arrangement.spacedBy(room.gap(6, 12))) {
+                val name: @Composable (Modifier) -> Unit = { m -> Column(m.padding(horizontal = room.gap(2, 8))) {
+                    Text(title, style = display(room.mix(19, 26), 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, style = body(room.mix(14, 16), 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } }
+                // Is er naast de ronde knoppen te weinig plek voor de titel, dan komt hij erboven.
+                val apart = free < 440.dp * room.font; if (apart) name(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(room.gap(6, 10)), Alignment.CenterVertically) {
+                    BackPill(onClose); if (apart) Spacer(Modifier.weight(1f)) else name(Modifier.weight(1f))
+                    Round(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Vorige pagina", back); Round(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Volgende pagina", next)
+                }
+                val need = 64.dp * room.font
+                acts.chunked(if (free / acts.size >= need) acts.size else (acts.size + 1) / 2).forEach { part ->
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(room.gap(2, 6))) { part.forEach { a -> DockButton(a, Modifier.weight(1f).height(room.gap(58, 74))) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Round(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, click: () -> Unit) { val room = LocalRoom.current
+    FilledIconButton(click, Modifier.size(room.gap(52, 60)), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(Color.White, Ink900)) { Icon(icon, name, Modifier.size(32.dp)) } }
+
+@Composable
+private fun DockButton(a: Act, modifier: Modifier) { val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val bg by androidx.compose.animation.animateColorAsState(if (a.on) Ink900 else Color.White.copy(alpha = .38f), label = "knop"); val c by androidx.compose.animation.animateColorAsState(if (a.on) Color.White else Ink900, label = "naam")
+    BoxWithConstraints(modifier.springy(src).clip(RoundedCornerShape(18.dp)).background(bg).clickable(src, null, role = Role.Button, onClickLabel = a.say) { a.click() }, Alignment.Center) {
+        val want = widest(listOf(a.name), body(15, 600)); val part = ((maxWidth - 6.dp) / want).coerceAtMost(1f)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(a.icon, null, Modifier.size(26.dp), c); Text(a.name, color = c, style = body(15, 600).let { it.copy(fontSize = it.fontSize * part) }, maxLines = 1) }
+    } }
+
+/** Terug naar het menu: een echte knop met een woord, geen los pijltje. */
+@Composable
+private fun BackPill(click: () -> Unit) { val room = LocalRoom.current; val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Button(click, Modifier.heightIn(min = room.gap(52, 60)).springy(src), true, CircleShape, ButtonDefaults.buttonColors(Color.White, Ink900), interactionSource = src, contentPadding = PaddingValues(start = room.gap(12, 18), end = room.gap(16, 24))) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(26.dp)); Spacer(Modifier.width(room.gap(6, 10))); Text("Terug", style = body(room.mix(16, 19), 600), maxLines = 1) } }
 
 /** Een muis of een onbekende aanwijzer bladert net als een vinger. */
 private fun PointerType.isPen() = this == PointerType.Stylus || this == PointerType.Eraser
@@ -415,7 +501,8 @@ private fun PenBar(modifier: Modifier, pen: PenSettings, set: (PenSettings) -> U
             if (pen.tool == Tool.STAMP) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 stamps.forEach { s -> val on = pen.stamp == s; val box = room.gap(48, 58)
                     Box(Modifier.height(box).widthIn(min = box).clip(RoundedCornerShape(16.dp)).background(if (on) Color.White else Ink700).clickable { set(pen.copy(stamp = s)) }.padding(horizontal = 14.dp), Alignment.Center) {
-                        Text(s, color = if (on) Ink900 else Color.White, fontSize = androidx.compose.ui.unit.TextUnit(23f, androidx.compose.ui.unit.TextUnitType.Sp), fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold)
+                        val g = st.style?.glyphs?.get(s); if (g != null) { val k = room.gap(8, 10); Canvas(Modifier.size(k * g.w, k * g.h).semantics { contentDescription = s }) { drawPath(android.graphics.Path(InkDraw.look(g.path)).apply { transform(android.graphics.Matrix().apply { setScale(k.toPx(), k.toPx()); postTranslate(this@Canvas.size.width / 2, this@Canvas.size.height / 2) }) }.asComposePath(), if (on) Ink900 else Color.White) } }
+                        else Text(s, color = if (on) Ink900 else Color.White, fontSize = androidx.compose.ui.unit.TextUnit(23f, androidx.compose.ui.unit.TextUnitType.Sp), fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold)
                     } }
             }
             if (narrow) {

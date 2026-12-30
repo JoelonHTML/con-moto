@@ -2,12 +2,13 @@
 
 Eigen bladmuzieklezer, gemaakt voor de Samsung Tab S9 Ultra en bruikbaar op elk tabletformaat vanaf 8 inch.
 
-- Programma's en losse stukken, omslaan met tikken, vegen, een bluetoothpedaal of een getrainde knipoog
+- Programma's en losse stukken, omslaan met vegen, tikken, een bluetoothpedaal of een getrainde knipoog
 - Weergaven: pagina, halve pagina, twee pagina's, scrollen, donker, per stuk onthouden
 - Titel, componist en partij van het blad lezen, helemaal op de tablet zelf
+- Oefenen per stuk: metronoom (ook stil, met aftellen), stemapparaat, en opnames zoals mp3 met eigen tempo en toonhoogte, herhalen tussen A en B en omslaan met de muziek mee (map `oefenen`)
 - Aantekeningen met pen, marker en stempels
-- Scans verbeteren, zie [ENGINE.md](ENGINE.md)
-- Internet wordt alleen gebruikt om nieuwe versies van GitHub op te halen. Bladmuziek, aantekeningen en camerabeelden verlaten de tablet niet; camerabeelden worden nooit bewaard.
+- Scans verbeteren, vooraf klaargezet en met instelbare sterkte van de notenbalk, zie [ENGINE.md](ENGINE.md)
+- Internet wordt alleen gebruikt om nieuwe versies van GitHub op te halen. Bladmuziek, aantekeningen en camerabeelden verlaten de tablet niet; camerabeelden en het geluid voor het stemapparaat worden nooit bewaard.
 
 ## Bouwen
 JDK 21 en de Android SDK zijn nodig.

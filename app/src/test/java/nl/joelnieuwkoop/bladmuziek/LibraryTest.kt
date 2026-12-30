@@ -24,4 +24,9 @@ class LibraryTest {
     @Test fun `gevonden namen gaan alleen naar het gekozen stuk`() { write(old.replace("}],", "},{\"id\":\"b\",\"title\":\"scan\",\"folder\":\"\",\"pages\":1,\"hash\":\"i\",\"opened\":0,\"seconds\":180}],")); val l = Library(ctx)
         val p = Proposal.of(l.score("b")!!, Heading("Zomeravond", "Jan Voorbeeld", null)); assertEquals(listOf("Titel", "Componist"), p.map { it.what }); assertTrue(p.all { it.on })
         val was = l.score("a"); l.rename(p.groupBy({ it.score.id }, { it::apply })); assertEquals(was, l.score("a")); assertEquals("Zomeravond", Library(ctx).score("b")!!.named.title) }
+    @Test fun `de voorkant is die van het blad dat de lezer toont`() { write(old); val l = Library(ctx); val s = l.score("a")!!
+        assertEquals("nog niet klaargezet", "", Cover.look(l, s)); val f = CleanPage.file(l.improved("a"), 0); f.parentFile!!.mkdirs()
+        f.outputStream().use { CleanPage(CleanPage.Kind.PAPIER, null, null, IntArray(0), Warp.none(100, 140), FloatArray(0)).write(it) }
+        val full = Cover.look(l, s, 1f); assertNotEquals("", full); assertNotEquals("de sterkte van de balk telt mee", full, Cover.look(l, s, .4f))
+        l.update(s.copy(clean = false)); assertEquals("verbeteren staat uit", "", Cover.look(l, l.score("a")!!)) }
 }

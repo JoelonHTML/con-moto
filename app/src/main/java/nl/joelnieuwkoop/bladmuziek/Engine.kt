@@ -11,21 +11,25 @@ import kotlin.math.min
  * Hoe een blad er na "Scan verbeteren" uitziet. Eenmaal berekend blijft het op schijf staan; de pdf zelf verandert nooit.
  * [warp] zegt waar een punt van de pagina op het rechte blad ligt, [crop] wat er zonder lege marges overblijft (0..1 van het rechte blad).
  */
-class CleanPage(val kind: Kind, val shapes: Shapes?, val tint: Shapes?, val colors: IntArray, val warp: Warp, /** Te wissen vlakken x0, y0, x1, y1, in 0..1 van de pagina. */ val erase: FloatArray) {
+class CleanPage(val kind: Kind, val shapes: Shapes?, val tint: Shapes?, val colors: IntArray, val warp: Warp, /** Te wissen vlakken x0, y0, x1, y1, in 0..1 van de pagina. */ val erase: FloatArray,
+    /** Alleen bij een blad met zijn eigen tekening: de kale stukken balklijn, zie [Trace.bare]. */ val bare: Shapes? = null) {
     /** VORMEN: opnieuw getekend. ORIGINEEL: was al goed, alleen overbodige tekst eraf. PAPIER: te onzeker of zonder balken, alleen het papier wit. */
     enum class Kind { VORMEN, ORIGINEEL, PAPIER }
     val crop get() = warp.crop
 
     fun write(o: OutputStream) { val d = DataOutputStream(o); d.writeInt(VERSION); d.writeByte(kind.ordinal); d.writeInt(erase.size); erase.forEach(d::writeFloat); warp.write(d)
-        d.writeBoolean(shapes != null); shapes?.write(d); d.writeBoolean(tint != null); tint?.let { it.write(d); colors.forEach(d::writeInt) }; d.flush() }
+        d.writeBoolean(shapes != null); shapes?.write(d); d.writeBoolean(tint != null); tint?.let { it.write(d); colors.forEach(d::writeInt) }; d.writeBoolean(bare != null); bare?.write(d); d.flush() }
 
     companion object {
         /** Ophogen zodra de engine andere bladen maakt; oude bladen worden dan opnieuw berekend. */
-        const val VERSION = 4
+        const val VERSION = 6
+        fun file(dir: java.io.File, page: Int) = java.io.File(dir, "$page.blad")
+        /** Ligt dit blad al klaar, en van deze versie? */
+        fun ready(dir: java.io.File, page: Int) = file(dir, page).let { f -> f.exists() && runCatching { DataInputStream(f.inputStream()).use { it.readInt() } == VERSION }.getOrDefault(false) }
         fun read(i: InputStream): CleanPage? { val d = DataInputStream(i); if (d.readInt() != VERSION) return null
             val kind = Kind.entries[d.readByte().toInt()]; val erase = FloatArray(d.readInt()) { d.readFloat() }; val warp = Warp.read(d)
             val shapes = if (d.readBoolean()) Shapes.read(d) else null; val tint = if (d.readBoolean()) Shapes.read(d) else null
-            return CleanPage(kind, shapes, tint, IntArray(tint?.size ?: 0) { d.readInt() }, warp, erase) }
+            return CleanPage(kind, shapes, tint, IntArray(tint?.size ?: 0) { d.readInt() }, warp, erase, if (d.readBoolean()) Shapes.read(d) else null) }
     }
 }
 
@@ -42,7 +46,7 @@ object Engine {
         val warp = Straighten.find(all, w, h, staves)
         val sure = p.mode == ScanFix.Mode.HERSTELD || (p.mode == ScanFix.Mode.SCHOON && !warp.still)
         if (!sure) { val erase = FloatArray(rects.size * 4) { i -> rects[i / 4][i % 4] / if (i % 2 == 0) w else h }
-            return CleanPage(if (p.mode == ScanFix.Mode.SCHOON && p.paper.white) CleanPage.Kind.ORIGINEEL else CleanPage.Kind.PAPIER, null, null, IntArray(0), warp.flat(w, h), erase) }
+            return CleanPage(if (p.mode == ScanFix.Mode.SCHOON && p.paper.white) CleanPage.Kind.ORIGINEEL else CleanPage.Kind.PAPIER, null, null, IntArray(0), warp.flat(w, h), erase, Trace.bare(p.before, w, h, staves).takeIf { it.size > 0 }) }
         val shapes = Trace.shapes(Straighten.apply(level, w, h, warp), w, h, staves.map { flatten(it, warp, w, h) })
         val tint = color?.let { Trace.shapes(Straighten.apply(it, w, h, warp), w, h) }?.takeIf { it.size > 0 }
         return CleanPage(CleanPage.Kind.VORMEN, shapes, tint, tint?.let { colors(it, px, p, warp) } ?: IntArray(0), warp, FloatArray(0))

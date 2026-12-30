@@ -33,6 +33,8 @@ data class Room(val w: Dp, val h: Dp, val font: Float) {
     fun gap(small: Int, large: Int): Dp = mix(small, large).dp
     /** Extra hoogte voor vaste vakken als de tekst in Android groter staat. */
     fun grow(d: Dp): Dp = d * maxOf(font, 1f)
+    /** Groot genoeg om de knoppen van een menuscherm onderin te zetten, binnen bereik van je hand. */
+    val reach = !slim && h >= 900.dp
     /** Hoogte van de menubalk onderin, met de ruimte eronder. */
     val menuBar = if (low) 54.dp else gap(56, 64); val menuGap = if (low) 10.dp else gap(12, 22); val menu = menuBar + 14.dp + menuGap
 }

@@ -17,7 +17,8 @@ enum class Tool { PEN, MARKER, ERASER, STAMP }
 sealed interface Ink { val color: Int }
 /** [pts] = x, y, druk, x, y, druk ... ; [width] relatief aan de paginabreedte. */
 class Stroke(override val color: Int, val width: Float, val marker: Boolean, val pts: FloatArray) : Ink
-class Stamp(override val color: Int, val size: Float, val text: String, val x: Float, val y: Float) : Ink
+/** [look]: de vorm uit de druk van het stuk, zie [Glyph]; [size] is dan een balkafstand. Zonder [look] is [size] de lettergrootte. */
+class Stamp(override val color: Int, val size: Float, val text: String, val x: Float, val y: Float, val look: String? = null) : Ink
 
 object InkDraw {
     private val font: Typeface by lazy { Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC) }
@@ -50,7 +51,14 @@ object InkDraw {
 
     fun penWidth(s: Stroke, pressure: Float) = s.width * (0.45f + 0.9f * pressure.coerceIn(0f, 1f))
 
+    private val looks = android.util.LruCache<String, Path>(60)
+    /** Een [Glyph.path] als pad om te tekenen. */
+    fun look(s: String): Path = looks[s] ?: Path().also { p -> val t = s.split(' '); var i = 0
+        fun n(): Float { return t[i++].toFloat() }
+        runCatching { while (i < t.size) when (t[i++]) { "M" -> p.moveTo(n(), n()); "L" -> p.lineTo(n(), n()); "C" -> p.cubicTo(n(), n(), n(), n(), n(), n()); "Z" -> p.close() } }; looks.put(s, p) }
+
     fun stampPath(s: Stamp, w: Float, h: Float): Path {
+        if (s.look != null) return Path(look(s.look)).apply { transform(android.graphics.Matrix().apply { setScale(s.size * w, s.size * w); postTranslate(s.x * w, s.y * h) }) }
         val p = Paint().apply { typeface = font; textSize = s.size * w }
         val path = Path(); p.getTextPath(s.text, 0, s.text.length, 0f, 0f, path)
         val b = RectF().also { path.computeBounds(it, true) }
@@ -60,7 +68,7 @@ object InkDraw {
 
     /** Raakt het gummetje (straal [r], relatief aan paginabreedte) dit onderdeel? [ratio] = hoogte / breedte. */
     fun hit(ink: Ink, x: Float, y: Float, r: Float, ratio: Float): Boolean = when (ink) {
-        is Stamp -> hypot(ink.x - x, (ink.y - y) * ratio) < r + ink.size * 0.5f
+        is Stamp -> hypot(ink.x - x, (ink.y - y) * ratio) < r + ink.size * if (ink.look == null) .5f else 1.3f
         is Stroke -> {
             val a = ink.pts; val reach = r + ink.width / 2
             if (a.size == 3) hypot(a[0] - x, (a[1] - y) * ratio) < reach
@@ -84,7 +92,7 @@ object InkJson {
     private fun one(i: Ink) = JSONObject().apply {
         put("c", i.color)
         when (i) {
-            is Stamp -> { put("t", i.text); put("s", i.size.toDouble()); put("x", i.x.toDouble()); put("y", i.y.toDouble()) }
+            is Stamp -> { put("t", i.text); put("s", i.size.toDouble()); put("x", i.x.toDouble()); put("y", i.y.toDouble()); i.look?.let { put("g", it) } }
             is Stroke -> { put("w", i.width.toDouble()); put("m", i.marker); put("p", JSONArray(i.pts.map { Math.round(it * 1e5) / 1e5 })) }
         }
     }
@@ -95,7 +103,7 @@ object InkJson {
             val a = pages.getJSONArray(k)
             k.toInt() to List(a.length()) { n ->
                 val o = a.getJSONObject(n)
-                if (o.has("t")) Stamp(o.getInt("c"), o.getDouble("s").toFloat(), o.getString("t"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat())
+                if (o.has("t")) Stamp(o.getInt("c"), o.getDouble("s").toFloat(), o.getString("t"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), if (o.has("g")) o.getString("g") else null)
                 else o.getJSONArray("p").let { p -> Stroke(o.getInt("c"), o.getDouble("w").toFloat(), o.getBoolean("m"), FloatArray(p.length()) { p.getDouble(it).toFloat() }) }
             }
         }

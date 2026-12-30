@@ -5,11 +5,16 @@ Doel: een slechte scan leest als een nieuwe uitgave. Harde eis: **er verdwijnt o
 Alles werkt op een hele pagina, een keer berekend en daarna bewaard op schijf. Alle rekencode is gewone Kotlin zonder Android, zodat hij op de Mac te testen is.
 
 ## Stappen
+0. `Scratches`: rijen puntjes en strepen van de scanner die dwars over het blad lopen weg, en wat voorbij de rand van het papier meekwam. Loopt binnen `ScanFix.read`, voordat `Guard` kijkt. Een streep telt pas als hij uit veel losse, dunne stukjes op een lijn bestaat; gelijkmatige streepjes (pedaal, 8va, rall. - - -) zijn getekend en blijven.
 1. `ScanFix`: pixels naar inktniveau (`ByteArray`, 0 = papier, 255 = inkt), notenbalken vinden (`ScanFix.Staff`), lijnen en stokken herstellen, stof weg.
 2. `Guard`: vergelijkt de inkt van het origineel met het resultaat en zet terug wat ten onrechte weg is, ook het ontbrekende stukje van een gebroken haal of notenkop.
-3. `Blurb`: overbodige tekst boven en onder (copyright, uitgever, stempels). Titel, componist, arrangeur, instrument/partij en alles wat bij het spelen hoort blijft.
+3. `Blurb`: overbodige tekst boven en onder (copyright, uitgever, stempels). Titel, componist, arrangeur, instrument/partij en alles wat bij het spelen hoort blijft. Onder de laatste balk gaan ook de makers in een blok met copyright weg als er bovenaan al een naam staat, en de titel met het paginanummer.
 4. `Straighten`: scheve en kromme pagina's recht, vuile randen en lege marges eraf. Levert een omkeerbare afbeelding `Warp`, want aantekeningen staan in coordinaten van de oorspronkelijke pagina.
 5. `Trace`: inktniveau naar gladde vectorvormen. Daardoor zijn randen strak op elk zoomniveau, ook wit op zwart.
+
+De balklijnen zijn de eerste `Shapes.lines` vormen, zodat de lezer ze zachter kan tekenen dan de noten (`staffInk`). Wat er binnen een lijn van een noot liep is niet te zien; `Trace.weave` trekt schuine halen door en maakt open koppen dicht, maar alleen als het papier in de kop aan de andere kant ook smaller wordt. Een blad met zijn eigen tekening krijgt in plaats daarvan `CleanPage.bare`: stroken over de kale stukken lijn, die de lezer doorschijnend wit maakt.
+
+`Improver` rekent alle stukken met "Scan verbeteren" vooraf uit, zodat ze meteen goed opengaan. Verandert de engine, hoog dan `CleanPage.VERSION` op.
 
 `Engine.run` knoopt alles aan elkaar en levert een `CleanPage`. Een blad dat al scherp en recht is (een digitale pdf) houdt zijn eigen tekening en verliest alleen lege marges en overbodige tekst. Een blad dat de engine niet vertrouwt krijgt alleen wit papier. Gekleurde inkt krijgt een eigen laag; zwart onder markeerstift blijft staan. De lezer bewaart het resultaat per pagina in de cache en tekent bij inzoomen het zichtbare stuk opnieuw.
 
@@ -32,3 +37,6 @@ object Trace { fun shapes(level: ByteArray, w: Int, h: Int, staves: List<ScanFix
 class Shapes { val w: Int; val h: Int; val size: Int; val boxes: FloatArray; fun draw(s: Int, pen: Pen); fun write(o: java.io.OutputStream); companion object { fun read(i: java.io.InputStream): Shapes } } // elke vorm apart vullen, nonzero
 class ShapesDraw(shapes: Shapes) { fun draw(canvas: Canvas, region: RectF /* 0..1 */, target: RectF, color: Int) }
 ```
+
+## Tekens in de stijl van het stuk
+`Lettering` zoekt in een blad de gedrukte mf, p, rit. enzovoort op en maakt er vormen van (`Glyph`, in balkafstanden). Dat gaat op twee manieren: de woorden die tekstherkenning vindt, en losse vormen tussen de balken, want f en ff leest tekstherkenning zelden. Een teken telt alleen als het lijkt op het gemiddelde van een paar honderd gedrukte voorbeelden (`marks`). `Letters` bewaart ze per stuk, vult aan uit andere stukken en kiest voor cijfers en woorden het lettertype dat er het dichtst bij zit. Een gezette stempel bewaart zijn eigen vorm, zodat hij nooit meer verandert.

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Alleen voor het stemapparaat, en pas gevraagd als je dat opent. Geluid wordt nooit bewaard of verstuurd. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Internet is er alleen om nieuwe versies op te halen (Updater.kt). Camerabeelden en bladmuziek blijven op de tablet. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -11,6 +13,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:label="Con Moto" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:largeHeap="true" android:allowBackup="true">
         <!-- Meegeleverde onderdelen van Google kunnen gebruiksgegevens versturen; zonder deze dienst gaat er niets weg. -->

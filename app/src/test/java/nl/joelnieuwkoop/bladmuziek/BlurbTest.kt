@@ -39,8 +39,15 @@ class BlurbTest {
             assertEquals(t, Sheet().head().text(t, 300, 1260).gone())
     }
     @Test fun `aanwijzingen onderaan blijven`() {
-        for (t in listOf("D.S. al Fine", "D.C. al Coda", "* play with soft mallets", "1. rechterhand rond centrale C", "Zomeravond - 2", "Mallets", "V.S.", "cresc. poco a poco", "3x herhalen", "Trillers beginnen op de bovennoot", "2/4", "BWV 846", "16:48:50"))
+        for (t in listOf("D.S. al Fine", "D.C. al Coda", "* play with soft mallets", "1. rechterhand rond centrale C", "Mallets", "V.S.", "cresc. poco a poco", "3x herhalen", "Trillers beginnen op de bovennoot", "2/4", "BWV 846", "16:48:50"))
             assertEquals(t, "", Sheet().head().text(t, 300, 1260).gone())
+    }
+    @Test fun `titel met paginanummer onderaan gaat weg en bovenaan blijft de titel`() {
+        assertEquals("Zomeravond - 2", Sheet().text("Zomeravond", 380, 60, 40).text("Mallets", 60, 120, 18).text("Zomeravond - 2", 60, 1300, 12).gone(keep = listOf("Zomeravond")))
+    }
+    @Test fun `makers onderaan gaan weg als er bovenaan al een naam staat`() {
+        fun s() = Sheet().text("Zomeravond", 380, 60, 40).text("arranged by Piet Verzonnen", 600, 150, 18)
+        assertEquals("Music by Jan Voorbeeld © 2012 Verzonnen Music Company", s().text("Music by Jan Voorbeeld", 200, 1230, 12).text("© 2012 Verzonnen Music Company", 200, 1248, 12).gone())
     }
     @Test fun `liedtekst en strofen blijven ook vlak boven het copyright`() {
         val s = Sheet().head().text("a - vond valt en al - les zwijgt", 200, 1118).text("2. De maan komt op en al wat leeft", 200, 1160).text("© 2011 Verzonnen Songs", 400, 1290)

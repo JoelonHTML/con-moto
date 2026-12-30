@@ -36,6 +36,9 @@ class Library(private val ctx: Context) {
     /** Hier zet de Mac bestanden neer; submappen worden mappen in de app. */
     val inbox: File? = ctx.getExternalFilesDir("Import")
 
+    /** Metronoom en opnames per stuk. */
+    val practice = nl.joelnieuwkoop.bladmuziek.oefenen.Practice(ctx.filesDir)
+
     private val order = ctx.getSharedPreferences("mappen", Context.MODE_PRIVATE)
     var scores by mutableStateOf(emptyList<Score>()); private set
     var setlists by mutableStateOf(emptyList<Setlist>()); private set
@@ -82,7 +85,7 @@ class Library(private val ctx: Context) {
     fun delete(s: Score) {
         scores = scores.filter { it.id != s.id }
         setlists = setlists.map { l -> l.copy(scores = l.scores.filter { it != s.id }) }
-        save(); file(s).delete(); File(notes, "${s.id}.json").delete(); improved(s.id).deleteRecursively()
+        save(); file(s).delete(); File(notes, "${s.id}.json").delete(); improved(s.id).deleteRecursively(); File(ctx.filesDir, "tekens/${s.id}.txt").delete(); practice.forget(s.id)
     }
     fun saveSetlist(l: Setlist) { setlists = if (setlists.any { it.id == l.id }) setlists.map { if (it.id == l.id) l else it } else setlists + l; save() }
     fun deleteSetlist(l: Setlist) { setlists = setlists.filter { it.id != l.id }; save() }
@@ -118,15 +121,18 @@ class Library(private val ctx: Context) {
     suspend fun complete(added: List<Score>) = added.forEach { a -> val h = heading(a) ?: return@forEach; val s = score(a.id) ?: return@forEach; val now = s.named; val more = h.adds(now)
         val next = s.copy(name = s.name ?: more.title?.takeIf { more.sure(now) }, by = s.by ?: more.by, part = s.part ?: more.part); if (next != s) update(next) }
 
-    /** Verbeterde bladen: mag altijd weg, de app rekent ze dan opnieuw uit. */
-    fun improved(id: String) = File(ctx.cacheDir, "verbeterd/$id")
+    /** Verbeterde bladen. Niet in de tijdelijke map, want die maakt Android leeg en dan verspringt het blad bij het openen weer; en niet in de reservekopie, want ze zijn opnieuw uit te rekenen. */
+    fun improved(id: String) = File(ctx.noBackupFilesDir, "verbeterd/$id")
+    /** Tot en met 1.5 stonden ze in de tijdelijke map. */
+    fun dropOld() { File(ctx.cacheDir, "verbeterd").deleteRecursively() }
     fun cleanAll(on: Boolean) { scores = scores.map { it.copy(clean = on) }; save() }
 
-    /** Alles in een bestand: stukken, aantekeningen en programma's. De knipoog zit er niet in, die leer je in 40 seconden opnieuw. */
+    /** Alles in een bestand: stukken, aantekeningen, opnames en programma's. De knipoog zit er niet in, die leer je in 40 seconden opnieuw. */
     suspend fun backup(u: Uri) = withContext(Dispatchers.IO) {
         java.util.zip.ZipOutputStream(ctx.contentResolver.openOutputStream(u, "wt")!!.buffered()).use { z ->
             fun put(name: String, f: File) { if (f.exists()) { z.putNextEntry(java.util.zip.ZipEntry(name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() } }
             put("bibliotheek.json", index.baseFile); scores.forEach { put("pdf/${it.id}.pdf", file(it)); put("aantekeningen/${it.id}.json", File(notes, "${it.id}.json")) }
+            practice.files(scores.map { it.id }).forEach { (name, f) -> put(name, f) }
         }
     }
 
@@ -136,7 +142,7 @@ class Library(private val ctx: Context) {
         try {
             val o = withContext(Dispatchers.IO) {
                 java.util.zip.ZipInputStream(ctx.contentResolver.openInputStream(u)!!.buffered()).use { z ->
-                    while (true) { val e = z.nextEntry ?: break; val m = Regex("(pdf|aantekeningen)/([\\w-]+)\\.(pdf|json)|bibliotheek\\.json").matchEntire(e.name) ?: continue
+                    while (true) { val e = z.nextEntry ?: break; val m = Regex("(pdf|aantekeningen)/([\\w-]+)\\.(pdf|json)|opnames/[\\w-]+\\.[a-z0-9]{1,5}|(bibliotheek|oefenen)\\.json").matchEntire(e.name) ?: continue
                         File(tmp, m.value.replace('/', '-')).outputStream().use { z.copyTo(it) } }
                 }
                 JSONObject(File(tmp, "bibliotheek.json").readText())
@@ -147,6 +153,8 @@ class Library(private val ctx: Context) {
                 (back + scores).forEach { s -> val n = File(tmp, "aantekeningen-${s.id}.json"); val to = File(notes, "${s.id}.json"); if (n.exists() && !to.exists()) n.copyTo(to) }
             }
             scores = scores + back; setlists = setlists + readSetlists(o).filter { l -> setlists.none { it.id == l.id } }; save()
+            // Oefengegevens horen bij het stuk; zijn ze onleesbaar, dan staan de stukken er toch.
+            File(tmp, "oefenen.json").takeIf { it.exists() }?.let { f -> withContext(Dispatchers.IO) { runCatching { practice.merge(f.readText(), scores.map { it.id }.toSet()) { File(tmp, "opnames-$it") } }.onFailure { Log.w("Library", "oefenen niet teruggezet", it) } } }
             return back.size
         } finally { tmp.deleteRecursively() }
     }

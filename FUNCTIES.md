@@ -16,14 +16,14 @@ Programma's, setlijsten, zoeken en mappen, pagina / halve pagina / twee pagina's
 6. **Aantekeninglagen**, bijvoorbeeld een registratielaag per orgel.
 7. **Bundels splitsen** in losse stukken, en openen op nummer.
 8. **Rustenteller** voor slagwerk: "maat 11 van 28", met de volgende inzet. In geen enkele onderzochte app gevonden.
-9. **Metronoom per stuk**, ook stil en alleen zichtbaar, met aftellen.
+9. **Metronoom per stuk**, ook stil en alleen zichtbaar, met aftellen. (klaar)
 10. **Programma met pauzes, notities en speelduur.**
 
 ## Ronde 3: oefenen
-11. **Opname of mp3 bij een stuk**: langzamer, andere toonhoogte, een stukje herhalen.
+11. **Opname of mp3 bij een stuk**: langzamer, andere toonhoogte, een stukje herhalen, en omslaan met de muziek mee. (klaar)
 12. **Knop op de pen** voor gummen, en tekenen zodra de pen in de buurt komt.
 13. **Titel, componist en partij lezen** van het blad bij importeren. (klaar)
-14. **Stemapparaat** en een oefenlogboek.
+14. **Stemapparaat** (klaar) en een oefenlogboek.
 
 ## Later of alleen als proef
 - Tablets koppelen, zodat een ander meeslaat.

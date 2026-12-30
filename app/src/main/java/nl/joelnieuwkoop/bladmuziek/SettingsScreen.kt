@@ -49,8 +49,9 @@ private enum class Topic(val label: String) { VIEW("Weergave"), TURN("Omslaan"),
 @Composable
 fun SettingsScreen(library: Library, prefs: ViewPrefs, wink: WinkController, updater: Updater, onTrain: () -> Unit, onScan: () -> Unit, onImportTree: (Uri) -> Unit, tell: (String) -> Unit) {
     var topic by rememberSaveable { mutableStateOf(if (updater.state is Updater.State.Found) Topic.ABOUT else Topic.VIEW) }; val room = LocalRoom.current
+    InBar(Tab.SETTINGS) { BarPart(beside = { Text("Con Moto ${updater.version}", Modifier.padding(end = 18.dp), Color.White.copy(alpha = .7f), style = body(17, 500), maxLines = 1) }) }
     Surface(Modifier.fillMaxSize(), color = Ink900, contentColor = Color.White) {
-        Parts(room, Modifier.fillMaxSize().safeDrawingPadding().padding(room.gap(14, 36), if (room.low) 14.dp else room.gap(16, 44), room.gap(14, 36), room.menu + if (room.low) 10.dp else room.gap(12, 24)),
+        Parts(room, Modifier.fillMaxSize().safeDrawingPadding().padding(room.gap(14, 36), if (room.low) 14.dp else room.gap(16, 44), room.gap(14, 36), (if (room.reach) room.menuBar + 20.dp + room.menuGap else room.menu) + if (room.low) 10.dp else room.gap(12, 24)),
             { Kop("Instellingen", room.mix(42, 84)) }, { Topics(topic) { topic = it } }) {
             Surface(Modifier.fillMaxSize(), RoundedCornerShape(room.gap(18, 26)), color = Color.White, contentColor = Ink900) {
                 AnimatedContent(topic, transitionSpec = { (slideInVertically(spring(.9f, 500f)) { it / 14 } + fadeIn()) togetherWith fadeOut() }, label = "inhoud") { t ->
@@ -92,7 +93,9 @@ private fun Parts(room: Room, modifier: Modifier, head: @Composable () -> Unit, 
             val side = column.roundToPx().coerceAtMost(w / 2); val x = side + room.gap(16, 24).roundToPx()
             val hp = h.measure(if (room.low) free.copy(maxWidth = side) else free); val under = hp.height + gap; val y = if (room.low) 0 else under
             val tp = t.measure(Constraints(side, side, 0, (c.maxHeight - under).coerceAtLeast(0))); val bp = b.measure(Constraints.fixed((w - x).coerceAtLeast(0), (c.maxHeight - y).coerceAtLeast(0)))
-            layout(w, c.maxHeight) { hp.place(0, 0); tp.place(0, under); bp.place(x, y) }
+            layout(w, c.maxHeight) { hp.place(0, 0); bp.place(x, y)
+                // Op een hoog scherm staan de onderwerpen onderin, dicht bij je hand en het menu.
+                tp.place(0, if (c.maxHeight > w) c.maxHeight - tp.height else under) }
         }
     }
 }
@@ -140,6 +143,7 @@ private fun View(p: ViewPrefs) {
         ModeTiles(p.mode(land)) { p.setMode(land, it) }
     }
     SwitchRow("Witranden wegsnijden", "De noten worden groter", p.crop, p::changeCrop)
+    StaffStrength(p)
     SwitchRow("Donkere stand", "Lichte noten op zwart, voor een donkere kerk of zaal", p.dark, p::changeDark)
     SwitchRow("Crème papier", "Warmer en rustiger dan wit; werkt niet samen met donker", p.cream, p::changeCream)
 }
@@ -153,7 +157,7 @@ fun ModeTiles(now: ViewMode, set: (ViewMode) -> Unit) { val room = LocalRoom.cur
 
 @Composable
 private fun Turn(p: ViewPrefs) {
-    SwitchRow("Omslaan door te tikken", "Rechts is volgende, links is terug, in het midden komen de knoppen", p.tap, p::changeTap)
+    SwitchRow("Omslaan door te tikken", "Tik rechts voor volgende en links voor terug. Uit: een tik laat overal de knoppen zien", p.tap, p::changeTap)
     SwitchRow("Doorgaan naar het volgende stuk", "Na de laatste bladzijde van een programma", p.flow, p::changeFlow)
     SwitchRow("Pedaal omdraaien", "Wissel de linker- en rechterkant van je bluetoothpedaal", p.pedalSwap, p::changePedalSwap)
     Pedal(p.pedals)
@@ -211,6 +215,7 @@ private fun Scan(l: Library, p: ViewPrefs, onScan: () -> Unit, tell: (String) ->
     if (hasGoogle(LocalContext.current)) SwitchRow("Eigen scanner gebruiken", "Ook zonder internet; je wijst zelf de hoeken aan als dat nodig is", p.ownScan, p::changeOwnScan)
     val n = l.scores.count { it.clean }
     Head("Alle stukken tegelijk"); Note("'Scan verbeteren' staat nu aan bij $n van de ${l.scores.size} stukken. Je originele pdf's veranderen nooit.")
+    if (Improver.left > 0) Note(if (Improver.left == 1) "Nog 1 stuk wordt klaargezet." else "Nog ${Improver.left} stukken worden klaargezet, zodat ze straks meteen goed opengaan.")
     Pills {
         Pill("Overal aan", Ink900.copy(alpha = .09f), Ink900) { l.cleanAll(true); tell("Alle stukken worden opgeknapt") }
         Pill("Overal uit", Ink900.copy(alpha = .09f), Ink900) { l.cleanAll(false); tell("Alle stukken zijn weer zoals gescand") }

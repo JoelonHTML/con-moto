@@ -1,19 +1,11 @@
 package nl.joelnieuwkoop.bladmuziek
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onPlaced
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -29,18 +21,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
@@ -60,7 +45,6 @@ import nl.joelnieuwkoop.bladmuziek.scan.ScanScreen
 
 private data class Playing(val scores: List<Score>, val index: Int, val list: String?, val program: String?, val atEnd: Boolean = false)
 private enum class Screen { HOME, READ, TRAIN }
-private enum class Tab(val label: String) { PROGRAM("Programma"), PIECES("Stukken"), SETTINGS("Instellingen") }
 
 class MainActivity : ComponentActivity() {
     private lateinit var library: Library; private lateinit var wink: WinkController; private lateinit var prefs: ViewPrefs; private lateinit var updater: Updater
@@ -71,8 +55,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
         Device.init(applicationContext)
-        // Voor Android 11 krijgt de app alleen zo te horen hoe hoog het toetsenbord is.
-        if (android.os.Build.VERSION.SDK_INT < 30) @Suppress("DEPRECATION") window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        // De app maakt zelf ruimte voor het toetsenbord. Zonder deze stand schuift Android het hele scherm ook nog eens omhoog, en voor Android 11 horen we anders de hoogte niet.
+        @Suppress("DEPRECATION") window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         PDFBoxResourceLoader.init(applicationContext)
         library = Library(applicationContext); wink = if (Device.budget.roomy) WinkController(applicationContext) else WinkController(applicationContext, android.util.Size(640, 480)); prefs = ViewPrefs(applicationContext); Device.calm = prefs.calm; updater = Updater(applicationContext)
         if (savedInstanceState == null) receive(intent)
@@ -105,7 +89,7 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, ExperimentalSharedTransitionApi::class)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Composable
     private fun App() {
         val scope = rememberCoroutineScope()
@@ -144,6 +128,11 @@ class MainActivity : ComponentActivity() {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { inbox() } }
         LaunchedEffect(Unit) { incoming.collect { u -> incoming.resetReplayCache(); busy = true; val r = library.importUris(u, ""); busy = false; report(r); r.added.singleOrNull()?.let { playing = Playing(listOf(it), 0, null, null) } } }
         LaunchedEffect(Unit) { updater.checkQuietly() }
+        // Verbeterde bladen vast klaarzetten: eerst het gekozen programma, dan wat je het laatst speelde. Met een stuk open gaat het rustiger aan.
+        val better = remember(library.scores) { library.scores.filter { it.clean }.map { it.id } }; val open = playing?.let { it.scores[it.index].id }
+        LaunchedEffect(better, open, training) { if (training) return@LaunchedEffect; delay(if (open == null) 2500 else 8000); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { library.dropOld() }
+            val first = Programs.all(library.scores, library.setlists).let { l -> l.firstOrNull { it.id == chosen } ?: l.firstOrNull() }?.scores.orEmpty().map { it.id }.toSet()
+            Improver.run(library, library.scores.filter { it.clean && it.id != open }.sortedWith(compareBy<Score> { it.id !in first }.thenByDescending { it.opened }), if (open == null) 50 else 2500) }
         LaunchedEffect(notice) { if (notice != null) { delay(6000); notice = null } }
 
         val rotation = rememberRotation { askFastest() }
@@ -161,35 +150,38 @@ class MainActivity : ComponentActivity() {
         val hot = last?.let { if (it.program != null) "p${it.index}" else "s${it.scores[it.index].id}" }
         val entrance = remember { Entrance() }; val keep = rememberSaveableStateHolder()
         val screen = if (training) Screen.TRAIN else if (p != null) Screen.READ else Screen.HOME
-        SharedTransitionLayout { AnimatedContent(screen, Modifier.fillMaxSize().background(Ink900), {
-            if (targetState == Screen.TRAIN) (slideInVertically(spring(.85f, 380f)) { it } + fadeIn()) togetherWith fadeOut(tween(250))
+        val stage = remember { Stage() }; val bar = remember { Bar() }
+        CompositionLocalProvider(LocalStage provides stage, LocalBar provides bar) { AnimatedContent(screen, Modifier.fillMaxSize().background(Ink900), {
+            // Onderweg tekent FlightLayer; het oude scherm blijft staan tot het blad alles bedekt.
+            if (stage.busy && targetState == Screen.READ) ContentTransform(EnterTransition.None, fadeOut(tween(1, 600)), -1f)
+            else if (stage.busy && targetState == Screen.HOME) EnterTransition.None togetherWith ExitTransition.None
+            else if (targetState == Screen.TRAIN) (slideInVertically(spring(.85f, 380f)) { it } + fadeIn()) togetherWith fadeOut(tween(250))
             else if (initialState == Screen.TRAIN) fadeIn(tween(200)) togetherWith (slideOutVertically(tween(300)) { it } + fadeOut(tween(300)))
             else fadeIn(tween(260)) togetherWith fadeOut(tween(260))
-        }, label = "scherm") { sc -> CompositionLocalProvider(LocalGrow provides Grow(this@SharedTransitionLayout, this)) { when (sc) {
+        }, label = "scherm") { sc -> when (sc) {
             Screen.TRAIN -> TrainScreen(wink) { training = false }
-            Screen.READ -> last?.let { r -> Box(Modifier.fillMaxSize().grow(hot).background(prefs.sheet)) { key(r.scores[r.index].id, r.index) {
+            Screen.READ -> last?.let { r -> Box(Modifier.fillMaxSize().background(prefs.sheet)) { key(r.scores[r.index].id, r.index) {
                 LaunchedEffect(Unit) { r.program?.let { memo.edit().putString("laatste-$it", r.scores[r.index].id).apply() }; library.score(r.scores[r.index].id)?.let { library.update(it.copy(opened = System.currentTimeMillis())) } }
                 ReaderScreen(r.scores[r.index], library, prefs, wink, keys, r.list?.let { "$it, stuk ${r.index + 1} van ${r.scores.size}" }, r.atEnd, r.scores.getOrNull(r.index + 1),
                     if (r.index < r.scores.size - 1) ({ playing = r.copy(index = r.index + 1, atEnd = false) }) else null,
-                    if (r.index > 0) ({ playing = r.copy(index = r.index - 1, atEnd = true) }) else null, { train() }, { playing = null })
+                    if (r.index > 0) ({ playing = r.copy(index = r.index - 1, atEnd = true) }) else null, { train() }, { stage.close(hot, library.thumb(applicationContext, r.scores[r.index])); playing = null })
             } } }
             Screen.HOME -> Box(Modifier.fillMaxSize()) {
                 val programs = remember(library.scores, library.setlists) { Programs.all(library.scores, library.setlists) }
                 val current = programs.firstOrNull { it.id == chosen } ?: programs.firstOrNull()
-                val screens = this@AnimatedContent
                 AnimatedContent(tab, Modifier.fillMaxSize(), { val d = if (targetState.ordinal > initialState.ordinal) 1 else -1
                     (slideInHorizontally(spring(.9f, 420f)) { d * it / 5 } + fadeIn(tween(220))) togetherWith (slideOutHorizontally(tween(220)) { -d * it / 5 } + fadeOut(tween(180))) }, label = "tab") { t -> keep.SaveableStateProvider(t.name) {
-                    // De groei-animatie hoort bij het wisselen van scherm, niet van tab.
-                    CompositionLocalProvider(LocalGrow provides if (t == tab) Grow(this@SharedTransitionLayout, screens) else null) {
                     if (t == Tab.PIECES) LibraryScreen(library, busy, notice, { u, f -> scope.launch { busy = true; val r = library.importUris(u, f); busy = false; report(r) } },
-                        importTree, { scan() }) { playing = Playing(listOf(it), 0, null, null) }
+                        importTree, { scan() }) { stage.open("s${it.id}", library.thumb(applicationContext, it)); playing = Playing(listOf(it), 0, null, null) }
                     else if (t == Tab.SETTINGS) SettingsScreen(library, prefs, wink, updater, { train() }, { scan() }, importTree) { notice = it }
-                    else ProgramScreen(library, programs, current, current?.let { memo.getString("laatste-${it.id}", null) }, entrance, { chosen = it; memo.edit().putString("gekozen", it).apply() }) { pr, i -> playing = Playing(pr.scores, i, pr.name, pr.id) }
-                    } } }
-                Menu(tab, updater.state is Updater.State.Found, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { tab = it }
-                if (notice != null && tab != Tab.PIECES) Text(notice!!, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LocalRoom.current.menu + 16.dp, start = 24.dp, end = 24.dp).background(Color.White, RoundedCornerShape(16.dp)).padding(22.dp, 14.dp), color = Ink900, style = body(18, 500))
+                    else ProgramScreen(library, programs, current, current?.let { memo.getString("laatste-${it.id}", null) }, entrance, { chosen = it; memo.edit().putString("gekozen", it).apply() }) { pr, i -> stage.open("p$i", library.thumb(applicationContext, pr.scores[i])); playing = Playing(pr.scores, i, pr.name, pr.id) }
+                    } }
+                HomeBar(tab, updater.state is Updater.State.Found, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                if (notice != null && tab != Tab.PIECES) Text(notice!!, Modifier.align(Alignment.BottomCenter).padding(bottom = barSpace() + 16.dp, start = 24.dp, end = 24.dp).background(Color.White, RoundedCornerShape(16.dp)).padding(22.dp, 14.dp), color = Ink900, style = body(18, 500))
             }
-        } } } }
+        } }
+            FlightLayer(stage, prefs.sheet, if (prefs.dark) invert else if (prefs.cream) warm else null, prefs.dark)
+        }
         if (scanning) ScanScreen({ scanning = false; dropScan() }) { scanning = false; scanned = it }
         // Thuis staat de melding boven het menu; in de lezer zou je hem anders missen.
         if (notice != null && screen == Screen.READ) Box(Modifier.fillMaxSize().navigationBarsPadding().padding(24.dp, 40.dp), Alignment.BottomCenter) { Text(notice!!, Modifier.background(Color.White, RoundedCornerShape(16.dp)).border(2.dp, Ink900, RoundedCornerShape(16.dp)).padding(22.dp, 14.dp), color = Ink900, style = body(18, 500)) }
@@ -197,25 +189,4 @@ class MainActivity : ComponentActivity() {
 
     /** De foto's van onze eigen scanner zijn na het opslaan of weggooien niet meer nodig. */
     private fun dropScan() { ScanJob.folder(this).deleteRecursively() }
-}
-
-/** De menubalk onderin. Wordt het krap, dan krimpt eerst de tekst, dan gaan de pictogrammen weg, en op het laatst heeft alleen de gekozen tab nog een naam. */
-@Composable
-private fun Menu(tab: Tab, found: Boolean, modifier: Modifier, choose: (Tab) -> Unit) {
-    val room = LocalRoom.current; val names = Tab.entries.map { it.label }
-    val wide = names.sumOf { widest(listOf(it), body(19, 600)).value.toDouble() }.dp; val tight = names.sumOf { widest(listOf(it), body(16, 600)).value.toDouble() }.dp
-    val free = room.w - 24.dp - 22.dp   // marge naast de balk, en wat de balk zelf nodig heeft
-    val step = when { free >= wide + (34 + 44).dp * 3 -> 0; free >= tight + (30 + 28).dp * 3 -> 1; free >= tight + 20.dp * 3 -> 2; else -> 3 }
-    val places = remember { mutableStateMapOf<Tab, Rect>() }; val at = places[tab]
-    val x by animateFloatAsState(at?.left ?: 0f, spring(.68f, 420f), label = "x"); val wideNow by animateFloatAsState(at?.width ?: 0f, spring(.8f, 420f), label = "breed")
-    Row(modifier.padding(bottom = room.menuGap).background(animateColorAsState(if (tab == Tab.PIECES || tab == Tab.SETTINGS) Ink500 else Ink900, label = "menu").value, CircleShape).padding(7.dp)
-        .drawBehind { if (at != null) drawRoundRect(Color.White, Offset(x, 0f), Size(wideNow, size.height), CornerRadius(size.height / 2)) }, Arrangement.spacedBy(4.dp)) {
-        Tab.entries.forEach { t -> val on = tab == t; val c by animateColorAsState(if (on) Ink900 else Color.White, label = "tekst"); val named = step < 3 || on
-            Row(Modifier.onPlaced { places[t] = it.boundsInParent() }.height(room.menuBar).widthIn(min = 60.dp).clip(CircleShape).selectable(on, role = Role.Tab) { choose(t) }.padding(horizontal = if (step == 0) 22.dp else if (step == 2) 10.dp else 14.dp), Arrangement.spacedBy(if (step == 0) 10.dp else 6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                val fresh = found && t == Tab.SETTINGS
-                 Box { if (fresh) Box(Modifier.align(Alignment.TopEnd).offset(4.dp, (-3).dp).size(12.dp).background(Coral, CircleShape))
-                     if (step != 2) Icon(when (t) { Tab.PROGRAM -> Icons.Default.FilterList; Tab.PIECES -> Icons.Default.GridView; Tab.SETTINGS -> Icons.Default.Settings }, listOfNotNull(t.label.takeIf { !named }, "Nieuwe versie".takeIf { fresh }).joinToString(", ").ifEmpty { null }, tint = c) else if (fresh) Spacer(Modifier.size(12.dp)) }
-                if (named) Text(t.label, color = c, style = body(if (step == 0) 19 else 16, 600), maxLines = 1)
-            } }
-    }
 }

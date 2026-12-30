@@ -21,6 +21,7 @@ import nl.joelnieuwkoop.bladmuziek.gesture.FaceFeatures
 import nl.joelnieuwkoop.bladmuziek.gesture.Gesture
 import nl.joelnieuwkoop.bladmuziek.gesture.GestureModel
 import nl.joelnieuwkoop.bladmuziek.gesture.WinkController
+import nl.joelnieuwkoop.bladmuziek.oefenen.*
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -63,7 +64,12 @@ abstract class FormatenTest {
         val s = if (empty) emptyList() else all.mapIndexed { i, (t, f) -> File(dir, "pdf/s$i.pdf").writeText("x"); JSONObject().put("id", "s$i").put("title", t).put("folder", f).put("pages", 6).put("hash", "h$i").put("opened", 100 - i).put("seconds", 180) }
         val l = if (empty) emptyList() else listOf(JSONObject().put("id", "herfst").put("name", "Herfstconcert in de dorpskerk").put("scores", JSONArray(listOf(3, 15, 8, 17, 0, 11).map { "s$it" })))
         File(dir, "bibliotheek.json").writeText(JSONObject().put("version", 1).put("scores", JSONArray(s)).put("setlists", JSONArray(l)).toString())
+        sides(true)
+        val tape = Recording("r1", "Generale repetitie in de dorpskerk", "r1.mp3", 247_000, .8f, -2, 1f, listOf(Loop("Moeilijk stukje", 30_000, 52_000), Loop("Slot", 200_000, 240_000)), listOf(Turn(0, 0), Turn(61_000, 1), Turn(130_000, 2)))
+        File(dir, "oefenen.json").writeText(Practice.write(if (empty) emptyMap() else mapOf("s0" to Piece(Tempo(132, Meter.M128, 3, lead = 1), listOf(tape, tape.copy(id = "r2", name = "Alleen begeleiding")))), 440).toString())
     }
+    /** Omslaan door aan de zijkant te tikken staat gewoon uit; hier is het de snelste manier om te bladeren. */
+    private fun sides(on: Boolean) = ctx.getSharedPreferences("weergave", 0).edit().putBoolean("tikken", on).commit()
     private fun choose(program: String, last: String?) = ctx.getSharedPreferences("programma", 0).edit().clear().putString("gekozen", program).apply { last?.let { putString("laatste-$program", it) } }.commit()
 
     // ---- bediening ----
@@ -131,11 +137,21 @@ abstract class FormatenTest {
     }
     private val topics = listOf("Weergave", "Omslaan", "Knipoog", "Aantekeningen", "Scans", "Kleuren", "Scherm", "Bibliotheek", "Updates")
     private fun reader() {
-        shot("lezer"); touch(.5f); settle(); shot("lezer-balken"); tap("Tekens"); shot("lezer-tekens")
+        shot("lezer"); touch(.5f); settle(); shot("lezer-balken"); tap("Donker"); shot("lezer-donker"); tap("Licht"); tap("Tekenen"); shot("lezer-tekenen"); tap("Tekens"); shot("lezer-tekens"); tap("Klaar"); touch(.5f)
+        practise()
         tap("Weergave"); shot("lezer-weergave"); toEnd(); shot("lezer-weergave-eind", true); tap("Scrollen"); shot("lezer-weergave-scrollen"); toEnd(); shot("lezer-weergave-eigen", true); back(); settle(120); shot("lezer-scrollen")
-        tap("Weergave"); tap("Eén pagina"); back(); tap("Pen"); touch(.5f); repeat(6) { if (rule.onAllNodesWithText("Hierna").fetchSemanticsNodes().isEmpty()) touch(.9f) }; settle(); shot("lezer-hierna")
+        tap("Weergave"); tap("Eén pagina"); back(); touch(.5f); repeat(6) { if (rule.onAllNodesWithText("Hierna").fetchSemanticsNodes().isEmpty()) touch(.9f) }; settle(); shot("lezer-hierna")
         val wink = MainActivity::class.java.getDeclaredField("wink").apply { isAccessible = true }.get(app.get()) as WinkController
         rule.runOnUiThread { wink.onGesture!!(Gesture.BACK) }; touch(.5f); shot("lezer-geen-knipoog")
+    }
+    /** Zelfde metronoom, maar zonder geluid: hij staat stil op de eerste tel. */
+    private class Silent(val fill: (ShortArray) -> Boolean) : Out { override fun start() = true.also { repeat(20) { fill(ShortArray(480)) } }; override fun stop() {}; override fun position() = 4000L }
+    private fun practise() {
+        Speaker.make = { _, _, _, f -> Silent(f) }
+        tap("Oefenen"); shot("oefenen-metronoom"); toEnd(); shot("oefenen-metronoom-eind", true)
+        tap("Opname"); shot("oefenen-opname"); tap("Herhalen vanaf hier"); toEnd(); shot("oefenen-opname-eind", true)
+        tap("Stemmen"); shot("oefenen-stemmen"); toEnd(); shot("oefenen-stemmen-eind", true)
+        tap("Metronoom"); tap("Start"); rule.mainClock.advanceTimeBy(700); settle(); shot("lezer-metronoom"); touch(.5f, .3f); rule.mainClock.advanceTimeBy(300); shot("lezer-metronoom-knoppen"); tap("Metronoom stoppen"); rule.mainClock.advanceTimeBy(600)
     }
     private fun rest() {
         val wink = WinkController(ctx)
@@ -144,6 +160,7 @@ abstract class FormatenTest {
         val found = zomer.take(5).mapIndexed { i, t -> Score("p$i", t, "Fanfare / Zomer", 2, "p$i") }.flatMap { Proposal.of(it, Heading("Een heel andere naam voor dit stuk", "Jan van Verzonnen / M. Bedacht", "Klokkenspel")) }
         put { ProposalDialog(found, {}) {} }; shot("namen-gevonden")
         put { ScanDialog(listOf("Fanfare / Zomer", "Orgel / Avondmuziek", "Piano"), {}) { _, _ -> } }; shot("scan-opslaan")
+        put { androidx.compose.foundation.layout.Column { TuneDial(Note.of(69.18f), false); TuneDial(Note.of(66.02f), false) } }; shot("stemmen-wijzer")
         put { TrainScreen(wink) {} }; set("Face", true); shot("train-begin")
         tap("Begin"); rule.mainClock.advanceTimeBy(1000); shot("train-kijken"); rule.mainClock.advanceTimeBy(2500); set("BlinkRight", .7f); shot("train-rechts")
         rule.mainClock.advanceTimeBy(90_000); set("BlinkRight", 0f); shot("train-probleem", false)
@@ -152,7 +169,7 @@ abstract class FormatenTest {
 
     /** Elke testklasse hieronder neemt een kwart van de formaten, zodat ze naast elkaar kunnen lopen. */
     protected fun round(quarter: Int) {
-        val t = System.nanoTime(); androidx.test.espresso.IdlingPolicies.setMasterPolicyTimeout(10, TimeUnit.SECONDS)
+        val t = System.nanoTime(); androidx.test.espresso.IdlingPolicies.setMasterPolicyTimeout(30, TimeUnit.SECONDS)
         for (font in listOf(1f, 1.3f)) sizes.forEachIndexed { i, (w, h) -> if (i % 4 == quarter) walk(w, h, font) }
         println("rondgang ${(System.nanoTime() - t) / 1_000_000} ms")
         File(System.getProperty("beelden")!!, "beelden/keuring-$quarter.txt").writeText(bad.joinToString("\n"))
@@ -168,8 +185,32 @@ abstract class FormatenTest {
         tap("Instellingen"); tap("Bibliotheek"); across("wissel-instellingen") { text("Reservekopie") }
         tap("Stukken"); rule.onNode(hasSetTextAction()).performTextInput("dijk"); across("wissel-zoeken") { text("dijk"); text("De lange weg naar huis"); rule.onAllNodesWithText("Bakkersrag").assertCountEquals(0) }
         tap("Programma"); tap("Speel verder"); bars(0, 0); settle(200); touch(.9f); touch(.9f); touch(.5f)   // twee pagina's naast elkaar: nu op 5 en 6
-        tap("Tekens"); across("wissel-lezer") { text("pagina 5 van 6"); text("Klaar") }
+        across("wissel-balk") { text("pagina 5 van 6"); text("Tekenen") }; tap("Tekenen"); tap("Tekens"); across("wissel-lezer") { text("Klaar") }
         app.close(); assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+    /** De knoppen in de bovenbalk: verbeterd geldt alleen voor dit stuk en blijft onthouden, en terug kan met de knop en door het blad klein te knijpen. */
+    protected fun topBar() {
+        fun on(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty()
+        fun kept() = JSONObject(File(ctx.filesDir, "bibliotheek.json").readText()).getJSONArray("scores").let { a -> (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optBoolean("clean") }.map { it.getString("id") } }
+        fill(false); choose("map:Fanfare / Zomer", null); sides(false); open(1056, 1691, 1f)
+        tap("Speel"); bars(0, 0); settle(200); touch(.9f); assertTrue("een tik aan de zijkant laat de knoppen niet zien", on("Origineel")); tap("Origineel"); settle(300); assertTrue(on("Verbeterd")); assertEquals(listOf("s0"), kept())
+        tap("Terug"); settle(200); assertTrue("niet terug in het menu", on("Ander programma"))
+        tap("Speel verder"); settle(200); touch(.5f); assertTrue(on("Verbeterd")); tap("Verbeterd"); settle(300); assertEquals(emptyList<String>(), kept()); touch(.5f)
+        fun at(d: Float) = androidx.compose.ui.geometry.Offset(d, 0f)
+        fun squeeze(to: Float) {
+            rule.onAllNodes(isRoot()).onFirst().performTouchInput {
+                val c = center; down(0, c - at(300f)); down(1, c + at(300f))
+                for (i in 1..10) { val d = 300f * (1 - (1 - to) * i / 10); updatePointerTo(0, c - at(d)); updatePointerTo(1, c + at(d)); move() }
+                up(0); up(1)
+            }
+            settle(200)
+        }
+        squeeze(.9f); assertTrue("een klein kneepje mag niet sluiten", !on("Ander programma"))
+        squeeze(.4f); assertTrue("knijpen gaat niet terug", on("Ander programma"))
+        // Zoeken en mappen zitten in dezelfde balk als de tabs, en werken ook nog na heen en weer gaan.
+        repeat(2) { tap("Stukken"); settle(); tap("Orgel 6"); settle(); assertTrue("map kiezen werkt niet", !on("Dorpswals")); tap("Alles 21"); settle(); assertTrue(on("Dorpswals"))
+            rule.onNode(hasSetTextAction()).performTextInput("dijk"); settle(); assertTrue("zoeken werkt niet", !on("Dorpswals")); tap("Wissen"); settle(); assertTrue(on("Dorpswals")); tap("Programma"); settle(); assertTrue(on("Speel verder")) }
+        app.close()
     }
 }
 
@@ -178,3 +219,4 @@ class Formaten2Test : FormatenTest() { @Test fun `elk scherm in elk formaat`() =
 class Formaten3Test : FormatenTest() { @Test fun `elk scherm in elk formaat`() = round(2) }
 class Formaten4Test : FormatenTest() { @Test fun `elk scherm in elk formaat`() = round(3) }
 class FormaatWisselTest : FormatenTest() { @Test fun `van formaat wisselen terwijl de app open is`() = switching() }
+class BovenbalkTest : FormatenTest() { @Test fun `knoppen boven het blad`() = topBar() }

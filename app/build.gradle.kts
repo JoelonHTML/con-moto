@@ -10,8 +10,8 @@ android {
         // Lager kan niet: MediaPipe, dat het gezicht volgt, vraagt Android 9.
         minSdk = 28
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 32 bits is er voor goedkope tablets en die van Amazon; op alle andere wordt dat deel niet gebruikt.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -37,6 +37,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
+    // Opnames afspelen: tempo en toonhoogte los van elkaar.
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("com.google.mediapipe:tasks-vision:1.5.0")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")

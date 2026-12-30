@@ -27,13 +27,16 @@ class ViewPrefs(ctx: Context) {
     fun changeDark(b: Boolean) { dark = b; p.edit().putBoolean("donker", b).apply() }
     // ---- instellingen ----
     var cream by mutableStateOf(p.getBoolean("creme", false)); private set
-    var tap by mutableStateOf(p.getBoolean("tikken", true)); private set
+    var tap by mutableStateOf(p.getBoolean("tikken", false)); private set
     var pedalSwap by mutableStateOf(p.getBoolean("pedaalOmgekeerd", false)); private set
     var flow by mutableStateOf(p.getBoolean("doorNaarVolgende", true)); private set
     var autoClean by mutableStateOf(p.getBoolean("nieuwOpknappen", false)); private set
     var awake by mutableStateOf(p.getBoolean("schermAan", true)); private set
     var pen by mutableStateOf(PenSettings(color = androidx.compose.ui.graphics.Color(p.getInt("penKleur", 0xFFC62828.toInt())), width = p.getFloat("penDikte", .0028f), finger = p.getBoolean("vinger", !PenWatch.supported(ctx)))); private set
     fun changeCream(b: Boolean) { cream = b; put("creme", b) }
+    /** Sterkte van de balklijnen op verbeterde bladen, in stapjes zodat niet elk beeld van het schuiven bewaard hoeft. */
+    fun changeStaff(v: Float) { staffInk = kotlin.math.round(v * 20) / 20f; p.edit().putFloat("notenbalk", staffInk).apply() }
+    init { staffInk = p.getFloat("notenbalk", 1f) }
     fun changeTap(b: Boolean) { tap = b; put("tikken", b) }
     fun changePedalSwap(b: Boolean) { pedalSwap = b; put("pedaalOmgekeerd", b) }
     fun changeFlow(b: Boolean) { flow = b; put("doorNaarVolgende", b) }
@@ -64,10 +67,17 @@ class ReaderState(val score: Score, val doc: PdfDoc, private val library: Librar
     var panX by mutableFloatStateOf(0f)
     var panY by mutableFloatStateOf(0f)
     val list = LazyListState()
+    /** De bladen die nu getekend zijn, voor de overgang van en naar het menu. */
+    val views = HashMap<Int, Shown>()
+    /** Hoe ver het blad onder je vingers is ingeknepen op weg terug naar het menu; 1 is gewoon. */
+    var squeeze by mutableFloatStateOf(1f)
+    suspend fun unsqueeze() { if (squeeze < 1f) androidx.compose.animation.core.animate(squeeze, 1f) { v, _ -> squeeze = v } }
 
     // ---- bladeren ----
     fun resetZoom() { zoom = 1f; panX = 0f; panY = 0f }
     fun goTo(p: Int) { page = p.coerceIn(0, doc.count - 1); half = false; resetZoom() }
+    /** Naar een onthouden plek; een half blad telt alleen in de halve weergave. */
+    suspend fun show(p: Int, h: Boolean, mode: ViewMode) { if (mode == ViewMode.SCROLL) { if (p != page) { list.scrollToItem(p.coerceIn(0, doc.count - 1)); syncFromList() } } else if (p != page || h != half) { goTo(p); half = h && mode == ViewMode.HALF } }
     /** Eerste pagina van het paar bij twee pagina's naast elkaar. */
     val spread get() = page - page % 2
 
@@ -117,6 +127,9 @@ class ReaderState(val score: Score, val doc: PdfDoc, private val library: Librar
     fun undo() { undo.removeLastOrNull()?.let { ink[it.page] = it.before; redo.addLast(it); changed() } }
     fun redo() { redo.removeLastOrNull()?.let { ink[it.page] = it.after; undo.addLast(it); changed() } }
     private fun changed() { canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty(); onInkChanged() }
+
+    /** Hoe tekens er in dit stuk uitzien, zodra dat uitgezocht is. */
+    var style by mutableStateOf<Style?>(null)
 
     // ---- uitsnede ----
     val crops = mutableStateMapOf<Int, RectF>()

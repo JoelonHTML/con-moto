@@ -2,6 +2,11 @@ package nl.joelnieuwkoop.bladmuziek
 import org.junit.Assert.*
 import org.junit.Test
 class NamesTest {
+    @Test fun `een lege map laat je los`() {
+        val all = listOf("Orgel", "Band / Zomer", "Band / Winter")
+        assertEquals("Orgel", standing("Orgel", all)); assertEquals("Band", standing("Band", all)); assertEquals("Band / Zomer", standing("Band / Zomer", all))
+        assertEquals("Band", standing("Band / Herfst", all)); assertNull(standing("Dienst", all)); assertNull(standing("", all)); assertNull(standing(null, all)); assertEquals("", standing("", all + ""))
+    }
     private fun n(s: String) = Names.of(s).let { listOf(it.number, it.title, it.part, it.by) }
     @Test fun `programmastukken`() {
         assertEquals(listOf("11.2", "Voorbeeld Rhapsody", "Mallets", null), n("11 2 Voorbeeld Rhapsody (21-Mallets)"))

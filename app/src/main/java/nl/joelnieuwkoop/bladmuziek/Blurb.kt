@@ -175,6 +175,8 @@ object Blurb {
                 l.tokens.isNotEmpty() && l.tokens.any { it in names } && l.tokens.all { weight(it) > 0 || it in setOf("de", "the", "and", "hal", "leonard") } -> Why.TEXT
                 else -> null } }
         fun dist(l: Line) = staves.filter { l.x1 > it.x0 && l.x0 < it.x1 && it.bottom < l.cy }.minOfOrNull { (l.y0 - edge(it, l.x0, l.x1).second) / it.gap } ?: 99f
+        // De titel met een paginanummer onder aan elk blad: dat weet de app zelf al.
+        for (l in foot) if (l.why == null && l.tokens.any { t -> t.length > 3 && hints.any { t in it } } && (big == 0f || l.t < big) && Regex("""^\d{1,2}\s?[-–—]?\s\D+$|^\D+\s?[-–—]\s?\d{1,2}$""").matches(l.low.trim()) && !play.containsMatchIn(l.low)) l.why = Why.CODE
         grow(foot) { a, b -> (a.why == Why.TEXT || a.why == Why.STAMP) && beside(a, b, 1.1f) && letters(b) >= 2 && b.t < a.t * 1.6f && b.t > a.t * .6f && dist(b) > 3.5f &&
             !note.containsMatchIn(b.text) && !pageNo.containsMatchIn(b.low) && !play.containsMatchIn(b.low) && !Regex("""[a-z] [-–] [a-z]""").containsMatchIn(b.low) }
 
@@ -196,7 +198,7 @@ object Blurb {
             // Een voetregel met titel en partij blijft; alleen het webadres erin gaat weg.
             if (l in foot && l.why == Why.TEXT && (play.containsMatchIn(l.low) || arranger.containsMatchIn(l.low)) && isUrl(l.low) && !sign.containsMatchIn(l.low) && "arrangement" !in l.low && l.tokens.none { weight(it) >= 2 } && l.words.size > 3) {
                 l.words.filter { isUrl(plain(it.text)) }.forEach { q -> out += Line(listOf(q)).also { it.why = Why.TEXT } }; continue }
-            val cut = if (l in foot) credit(l, !name && page == 0, !arr && page == 0) else null
+            val cut = if (l in foot) credit(l, !name && !arr && page == 0, !arr && page == 0) else null
             if (cut != null) { val who = plain(cut.joinToString(" ") { it.text }).split(Regex("[^a-z]+")).filter { it.length > 3 }.toSet()
                 if (said.none { s -> who.count { it in s } >= who.size * .7f }) { said += who; val rest = l.words - cut.toSet()
                     rest.groupBy { q -> l.words.indexOf(q) < l.words.indexOf(cut[0]) }.values.forEach { r -> out += Line(r).also { it.why = l.why } }; continue } }
