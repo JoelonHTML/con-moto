@@ -6,7 +6,12 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- De app werkt ook zonder camera, zonder frontcamera en met muis in plaats van aanraakscherm. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:label="Con Moto" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:largeHeap="true" android:allowBackup="true">
         <!-- Meegeleverde onderdelen van Google kunnen gebruiksgegevens versturen; zonder deze dienst gaat er niets weg. -->
         <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />

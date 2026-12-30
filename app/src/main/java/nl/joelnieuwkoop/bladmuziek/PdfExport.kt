@@ -2,6 +2,7 @@ package nl.joelnieuwkoop.bladmuziek
 
 import android.graphics.Color
 import android.graphics.Path
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
@@ -12,7 +13,7 @@ import java.io.OutputStream
 
 /** Schrijft een kopie waarin de aantekeningen als scherpe lijnen over de originele noten liggen. */
 object PdfExport {
-    fun export(src: File, ink: Map<Int, List<Ink>>, out: OutputStream) = PDDocument.load(src).use { doc ->
+    fun export(src: File, ink: Map<Int, List<Ink>>, out: OutputStream) = PDDocument.load(src, MemoryUsageSetting.setupMixed(32L shl 20)).use { doc ->
         for ((n, items) in ink) {
             if (n >= doc.numberOfPages || items.isEmpty()) continue
             val page = doc.getPage(n); val box = page.cropBox; val rot = ((page.rotation % 360) + 360) % 360

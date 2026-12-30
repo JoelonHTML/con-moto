@@ -6,18 +6,29 @@ Alles werkt op een hele pagina, een keer berekend en daarna bewaard op schijf. A
 
 ## Stappen
 1. `ScanFix`: pixels naar inktniveau (`ByteArray`, 0 = papier, 255 = inkt), notenbalken vinden (`ScanFix.Staff`), lijnen en stokken herstellen, stof weg.
-2. `Guard`: vergelijkt de inkt van het origineel met het resultaat en zet terug wat ten onrechte weg is.
+2. `Guard`: vergelijkt de inkt van het origineel met het resultaat en zet terug wat ten onrechte weg is, ook het ontbrekende stukje van een gebroken haal of notenkop.
 3. `Blurb`: overbodige tekst boven en onder (copyright, uitgever, stempels). Titel, componist, arrangeur, instrument/partij en alles wat bij het spelen hoort blijft.
 4. `Straighten`: scheve en kromme pagina's recht, vuile randen en lege marges eraf. Levert een omkeerbare afbeelding `Warp`, want aantekeningen staan in coordinaten van de oorspronkelijke pagina.
 5. `Trace`: inktniveau naar gladde vectorvormen. Daardoor zijn randen strak op elk zoomniveau, ook wit op zwart.
 
+`Engine.run` knoopt alles aan elkaar en levert een `CleanPage`. Een blad dat al scherp en recht is (een digitale pdf) houdt zijn eigen tekening en verliest alleen lege marges en overbodige tekst. Een blad dat de engine niet vertrouwt krijgt alleen wit papier. Gekleurde inkt krijgt een eigen laag; zwart onder markeerstift blijft staan. De lezer bewaart het resultaat per pagina in de cache en tekent bij inzoomen het zichtbare stuk opnieuw.
+
 ## Afspraken tussen de delen
 ```kotlin
+object ScanFix {
+    fun clean(px, w, h, left, top, right, bottom): List<Staff>      // past de pixels aan (read + paint)
+    fun read(px, w, h, left, top, right, bottom): Page              // alleen rekenen: level (0 = papier, 255 = inkt), before, staves, mode, restored, verdict
+    fun paint(px, page)                                             // zet level terug in de pixels; gekleurde inkt houdt zijn kleur
+    enum class Mode { SCHOON, HERSTELD, VOORZICHTIG }               // digitaal en dus onveranderd / opgeknapt / alleen wit papier
+}
 object Guard { fun restore(before: ByteArray, after: ByteArray, w: Int, h: Int, staves: List<ScanFix.Staff>): Int }            // past after aan, geeft aantal herstelde vormen
+                                                                    // al aangeroepen in ScanFix.read; daarna nog eens gebruiken mag, bijvoorbeeld na Straighten.apply
+class Guard.Verdict(val trust: Boolean, val lost: Int, val made: Float, val bare: Float, val broken: Int)                                         // Guard.judge(before, after, w, h, staves)
 class Word(val text: String, val x0: Float, val y0: Float, val x1: Float, val y1: Float, val angle: Float, val line: Int)       // pixels van de pagina
-object Blurb { fun remove(words: List<Word>, staves: List<ScanFix.Staff>, level: ByteArray, w: Int, h: Int, page: Int): List<FloatArray> }  // te wissen vlakken x0,y0,x1,y1
+object Blurb { fun remove(words: List<Word>, staves: List<ScanFix.Staff>, level: ByteArray, w: Int, h: Int, page: Int, keep: List<String> = emptyList()): List<FloatArray> }  // te wissen vlakken x0,y0,x1,y1, precies om de inkt; keep: titel, partij en componist uit Names
 class Warp { fun toClean(x: Float, y: Float): Pair<Float, Float>; fun toPage(x: Float, y: Float): Pair<Float, Float>; val crop: FloatArray } // alles 0..1 van de pagina
 object Straighten { fun find(level: ByteArray, w: Int, h: Int, staves: List<ScanFix.Staff>): Warp; fun apply(level: ByteArray, w: Int, h: Int, warp: Warp): ByteArray }
-object Trace { fun shapes(level: ByteArray, w: Int, h: Int): Shapes }
-class Shapes(val w: Int, val h: Int, val data: FloatArray /* gesloten krommen, even-odd */) { fun write(o: java.io.OutputStream); companion object { fun read(i: java.io.InputStream): Shapes } }
+object Trace { fun shapes(level: ByteArray, w: Int, h: Int, staves: List<ScanFix.Staff> = emptyList()): Shapes } // staves in de coordinaten van level; elke balklijn wordt dan een strakke strook
+class Shapes { val w: Int; val h: Int; val size: Int; val boxes: FloatArray; fun draw(s: Int, pen: Pen); fun write(o: java.io.OutputStream); companion object { fun read(i: java.io.InputStream): Shapes } } // elke vorm apart vullen, nonzero
+class ShapesDraw(shapes: Shapes) { fun draw(canvas: Canvas, region: RectF /* 0..1 */, target: RectF, color: Int) }
 ```

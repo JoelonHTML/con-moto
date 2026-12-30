@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.hypot
@@ -31,7 +32,7 @@ object InkDraw {
                 val a = ink.pts
                 if (a.size < 3) return
                 if (ink.marker) {
-                    p.alpha = 90; p.blendMode = BlendMode.MULTIPLY; p.strokeWidth = ink.width * w
+                    p.alpha = 90; if (Build.VERSION.SDK_INT >= 29) p.blendMode = BlendMode.MULTIPLY; p.strokeWidth = ink.width * w
                     val path = Path().apply {
                         moveTo(a[0] * w, a[1] * h)
                         if (a.size == 3) lineTo(a[0] * w + .1f, a[1] * h)

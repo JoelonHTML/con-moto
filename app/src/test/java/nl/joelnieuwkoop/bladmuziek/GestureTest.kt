@@ -46,4 +46,21 @@ class GestureTest {
         val t = GestureTrigger()
         assertNull(t.onFrame(p(Gesture.NEXT), 1000)); assertNull(t.onFrame(p(Gesture.NEXT), 2000))
     }
+
+    // ---- trage tablets ----
+    @Test fun `op een trage tablet telt vasthouden gewoon door`() {
+        val t = GestureTrigger(); t.maxGap = Pace.maxGap(280f)
+        assertEquals(1, (1000L..3000L step 280).count { t.onFrame(p(Gesture.NEXT), it) == Gesture.NEXT })
+        assertEquals("de oude grens", 0, GestureTrigger().let { o -> (1000L..3000L step 280).count { o.onFrame(p(Gesture.NEXT), it) != null } })
+    }
+
+    @Test fun `bij dertig beelden per seconde blijft alles zoals het was`() {
+        assertEquals(250L, Pace.maxGap(33f)); assertEquals(100, Pace.restFrames(30f, 14f)); assertEquals(7, Pace.quarter(420, 14f)); assertEquals(7, Pace.quarter(840, 14f))
+        val c = Pace(); for (i in 0..50) { assertFalse(c.skip(i * 33L)); c.worked(i * 33L, i * 33L + 22) }
+    }
+
+    @Test fun `trage herkenning laat rekentijd over`() {
+        val c = Pace(); c.worked(1000, 1100); assertTrue(c.skip(1120)); assertFalse(c.skip(1160))
+        assertEquals(2, Pace.quarter(70, 14f)); assertEquals(42, Pace.restFrames(5f, 14f)); assertEquals(800L, Pace.maxGap(900f))
+    }
 }

@@ -31,4 +31,12 @@ class NamesTest {
         val one = nextFolderOrder(emptyList(), listOf("Piano", "Band / Feest", "", "Orgel")); assertEquals(listOf("band", "orgel", "piano"), one)
         assertEquals(one + "accordeon", nextFolderOrder(one, listOf("Accordeon", "Piano")))
     }
+    @Test fun `zelf aanpassen houdt de bestandsnaam en het nummer`() {
+        val s = Score("a", "3 Molenlied (21-Mallets)", "Band", 1, "h"); assertEquals("3 Molenlied", Names.full(s.named))
+        assertEquals(s, Names.edit(s, "3 Molenlied", "", "Mallets", "Band"))
+        val a = Names.edit(s, "3 Lied van de Molen - deel 2", "Jan Voorbeeld", "", "Orgel")
+        assertEquals(Named("3", "Lied van de Molen - deel 2", null, "Jan Voorbeeld"), a.named); assertEquals("3 Molenlied (21-Mallets)", a.title); assertEquals("Orgel", a.folder)
+        val b = Names.edit(s, "4 1 Molenlied", "", "Mallets", "Band"); assertEquals(Named("4.1", "Molenlied", "Mallets", null), b.named)
+        assertEquals(Named(null, "Molenlied", "Mallets", null), Names.edit(s, "Molenlied", "", "Mallets", "Band").named)
+    }
 }

@@ -110,7 +110,7 @@ class GestureTrigger(var config: TriggerConfig = TriggerConfig()) {
 
     fun onFrame(p: FloatArray, now: Long): Gesture? {
         // Gat in de beelden (gezicht kwijt, haperende camera): telt niet als vasthouden.
-        if (now - lastSeen > MAX_GAP_MS) reset()
+        if (now - lastSeen > maxGap) reset()
         lastSeen = now
         val best = Gesture.entries.maxBy { p[it.ordinal] }
         val seen = if (best != Gesture.NONE && p[best.ordinal] >= config.threshold) best else Gesture.NONE
@@ -130,5 +130,6 @@ class GestureTrigger(var config: TriggerConfig = TriggerConfig()) {
 
     fun reset() { current = Gesture.NONE; progress = 0f }
 
-    private companion object { const val MAX_GAP_MS = 250L }
+    /** Hoeveel milliseconden er hooguit tussen twee beelden mag zitten; ruimer op een trage tablet, zie [Pace]. */
+    var maxGap = 250L
 }

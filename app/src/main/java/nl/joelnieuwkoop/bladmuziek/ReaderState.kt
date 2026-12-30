@@ -32,19 +32,26 @@ class ViewPrefs(ctx: Context) {
     var flow by mutableStateOf(p.getBoolean("doorNaarVolgende", true)); private set
     var autoClean by mutableStateOf(p.getBoolean("nieuwOpknappen", false)); private set
     var awake by mutableStateOf(p.getBoolean("schermAan", true)); private set
-    var pen by mutableStateOf(PenSettings(color = androidx.compose.ui.graphics.Color(p.getInt("penKleur", 0xFFC62828.toInt())), width = p.getFloat("penDikte", .0028f), finger = p.getBoolean("vinger", false))); private set
+    var pen by mutableStateOf(PenSettings(color = androidx.compose.ui.graphics.Color(p.getInt("penKleur", 0xFFC62828.toInt())), width = p.getFloat("penDikte", .0028f), finger = p.getBoolean("vinger", !PenWatch.supported(ctx)))); private set
     fun changeCream(b: Boolean) { cream = b; put("creme", b) }
     fun changeTap(b: Boolean) { tap = b; put("tikken", b) }
     fun changePedalSwap(b: Boolean) { pedalSwap = b; put("pedaalOmgekeerd", b) }
     fun changeFlow(b: Boolean) { flow = b; put("doorNaarVolgende", b) }
     fun changeAutoClean(b: Boolean) { autoClean = b; put("nieuwOpknappen", b) }
+    /** Eigen scanner gebruiken, ook als die van Google er is. */
+    var ownScan by mutableStateOf(p.getBoolean("eigenScanner", false)); private set
+    fun changeOwnScan(b: Boolean) { ownScan = b; put("eigenScanner", b) }
+    /** Geen bewegingen; geldt vanaf de volgende start van het scherm, zie [Device.calm]. */
+    var calm by mutableStateOf(p.getBoolean("rustig", Device.eink)); private set
+    fun changeCalm(b: Boolean) { calm = b; put("rustig", b) }
+    val pedals = Pedals(ctx)
     fun changeAwake(b: Boolean) { awake = b; put("schermAan", b) }
     fun changePen(s: PenSettings) { pen = s; p.edit().putInt("penKleur", s.color.toArgb()).putFloat("penDikte", s.width).putBoolean("vinger", s.finger).apply() }
     fun changePalette(c: Palette) { palette = c; p.edit().putString("palet", c.id).apply() }
     private fun put(k: String, b: Boolean) = p.edit().putBoolean(k, b).apply()
     /** De kleur van het blad zelf. */
     val sheet get() = androidx.compose.ui.graphics.Color(if (dark) 0xFF0C0C0B else if (cream) 0xFFFFF6E3 else 0xFFFFFFFF)
-    init { palettes.firstOrNull { it.id == p.getString("palet", null) }?.let { palette = it } }
+    init { palettes.firstOrNull { it.id == p.getString("palet", if (Device.eink) "zwartwit" else null) }?.let { palette = it } }
 
     private fun mode(k: String, d: ViewMode) = p.getString(k, null)?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() } ?: d
 }
@@ -115,5 +122,8 @@ class ReaderState(val score: Score, val doc: PdfDoc, private val library: Librar
     val crops = mutableStateMapOf<Int, RectF>()
     var clean by mutableStateOf(doc.clean); private set
     fun changeClean(on: Boolean) { doc.clean = on; clean = on }
-    fun region(p: Int, crop: Boolean) = if (crop) crops[p] ?: FULL else FULL
+    /** Het verbeterde blad, zodra het klaar is en als de schakelaar aan staat. */
+    fun plan(p: Int) = if (clean) doc.plans[p] else null
+    fun region(p: Int, crop: Boolean) = if (crop) plan(p)?.let(::cropOf) ?: crops[p] ?: FULL else FULL
+    fun cropOf(c: CleanPage) = c.crop.let { r -> RectF((r[0] - .012f).coerceAtLeast(0f), (r[1] - .012f).coerceAtLeast(0f), (r[2] + .012f).coerceAtMost(1f), (r[3] + .012f).coerceAtMost(1f)) }
 }

@@ -33,6 +33,7 @@ val palettes = listOf(
     Palette("zee", "Zee", listOf(0xFF11232C, 0xFF1F3743, 0xFF33505E), listOf(0xFF86BFCB, 0xFFA9B9DE, 0xFF93C9E6, 0xFFE9DBAC, 0xFF93D2C0)),
     Palette("avond", "Avond", listOf(0xFF110F15, 0xFF211E28, 0xFF35303F), listOf(0xFFB4705F, 0xFF9682AF, 0xFF7490B5, 0xFFB99B61, 0xFF6C9E8B)),
     Palette("helder", "Helder", listOf(0xFF17151F, 0xFF2A2636, 0xFF3A3549), listOf(0xFFFF6B4A, 0xFFC79BFF, 0xFF7DB2FF, 0xFFFFC83D, 0xFF4FD6A5)),
+    Palette("zwartwit", "Zwart-wit", listOf(0xFF000000, 0xFF1C1C1C, 0xFF333333), listOf(0xFFE4E4E4, 0xFFD2D2D2, 0xFFC2C2C2, 0xFFEEEEEE, 0xFFDADADA)),
 )
 var palette by mutableStateOf(palettes[0])
 
@@ -61,7 +62,7 @@ fun nextFolderOrder(old: List<String>, folders: List<String>) = old + folders.ma
 fun folderColor(folder: String): Color { val i = folderOrder.indexOf(top(folder)); return if (i < 0) Sun else listOf(Coral, Lilac, Sky, Mint, Sun)[i % 5] }
 
 @Composable
-fun StavenTheme(content: @Composable () -> Unit) = MaterialTheme(
+fun StavenTheme(content: @Composable () -> Unit) = androidx.compose.runtime.CompositionLocalProvider(LocalRoom provides currentRoom()) { MaterialTheme(
     colorScheme = lightColorScheme(
         primary = Ink900, onPrimary = Color.White, primaryContainer = Sun, onPrimaryContainer = Ink900,
         secondary = Ink500, onSecondary = Color.White, secondaryContainer = Sun, onSecondaryContainer = Ink900,
@@ -73,7 +74,7 @@ fun StavenTheme(content: @Composable () -> Unit) = MaterialTheme(
     typography = Typography(
         displayMedium = display(52, 800), displaySmall = display(40, 800), headlineSmall = display(28), titleLarge = display(26), titleMedium = display(20), titleSmall = display(18),
         bodyLarge = body(19), bodyMedium = body(17), bodySmall = body(15), labelLarge = body(17, 600), labelMedium = body(15, 600), labelSmall = body(14, 600),
-    ), content = content)
+    ), content = content) }
 
 /** Een staaf veert kort in als je hem aantikt. */
 @Composable

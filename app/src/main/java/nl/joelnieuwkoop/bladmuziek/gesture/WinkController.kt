@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.AtomicFile
 import android.util.Log
+import android.util.Size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +19,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** Verbindt camera, persoonlijk model en omslaan. Alle zichtbare toestand leeft op de hoofdthread. */
-class WinkController(private val ctx: Context) {
+class WinkController(private val ctx: Context, private val size: Size = Size(1280, 720)) {
     private val prefs = ctx.getSharedPreferences("knipoog", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val modelFile = AtomicFile(File(ctx.filesDir, "knipoog-model.json"))
@@ -53,14 +54,14 @@ class WinkController(private val ctx: Context) {
     fun start(owner: LifecycleOwner, rotation: Int) {
         if (tracker != null) return
         error = null; trigger.reset(); recent.clear()
-        tracker = FaceTracker(ctx, { f, ts -> main.post { frame(f, ts) } }, { main.post { error = it } }).also { it.start(owner, rotation) }
+        tracker = FaceTracker(ctx, { f, ts -> main.post { frame(f, ts) } }, { main.post { error = it } }, size).also { it.start(owner, rotation) }
     }
     fun rotate(rotation: Int) { tracker?.setRotation(rotation) }
-    fun stop() { tracker?.close(); tracker = null; face = false; progress = 0f; blinkLeft = 0f; blinkRight = 0f }
+    fun stop() { tracker?.close(); tracker = null; face = false; progress = 0f; blinkLeft = 0f; blinkRight = 0f; error = null; lastTs = 0; fps = 0f }
 
     private fun frame(f: FloatArray?, ts: Long) {
         if (tracker == null) return
-        if (lastTs in 1 until ts) fps = fps * .9f + 1000f / (ts - lastTs) * .1f
+        if (lastTs in 1 until ts && ts - lastTs < 2000) { fps = if (fps == 0f) 1000f / (ts - lastTs) else fps * .9f + 1000f / (ts - lastTs) * .1f; trigger.maxGap = Pace.maxGap(1000 / fps) }
         lastTs = ts
         face = f != null
         recorder?.let { it(f) }

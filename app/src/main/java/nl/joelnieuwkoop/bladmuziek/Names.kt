@@ -36,7 +36,16 @@ object Names {
         return Named(number, title, part, by)
     }
 
-    private fun instrument(s: String): String? {
+    /** De titel zonder het nummer ervoor. */
+    fun rest(s: String) = s.trim().let { t -> leading.find(t)?.let { t.substring(it.range.last + 1) } ?: t }
+
+    /** Wat iemand zelf invult bij "Stuk aanpassen". De bestandsnaam blijft staan zolang het nummer hetzelfde is. */
+    fun edit(s: Score, title: String, by: String, part: String, folder: String): Score { val now = s.named; val t = title.trim().ifEmpty { full(now) }; val number = of(t).number
+        return s.copy(title = if (number == now.number) s.title else t, name = if (t == full(now)) s.name else rest(t),
+            by = if (number != now.number || by.trim() != now.by.orEmpty()) by.trim() else s.by, part = if (number != now.number || part.trim() != now.part.orEmpty()) part.trim() else s.part, folder = folder.trim()) }
+    fun full(n: Named) = listOfNotNull(n.number, n.title).joinToString(" ")
+
+    internal fun instrument(s: String): String? {
         val l = s.lowercase()
         return when {
             "xylo" in l -> "Xylofoon"; "vibra" in l || "vibes" in l -> "Vibrafoon"; "klok" in l || "glock" in l -> "Klokkenspel"
@@ -54,7 +63,7 @@ object Programs {
     fun all(scores: List<Score>, setlists: List<Setlist>): List<Program> {
         val own = setlists.map { l -> val s = l.scores.mapNotNull { id -> scores.firstOrNull { it.id == id } }; Program(l.id, l.name, s.firstOrNull()?.folder ?: "", s, l) }
         val auto = scores.filter { it.folder.isNotEmpty() }.groupBy { it.folder }.filter { (_, l) -> l.size >= 3 && l.count { Names.of(it.title).number != null } * 2 >= l.size }
-            .map { (f, l) -> Program("map:$f", f.substringAfterLast(" / "), f, l.sortedWith(compareBy({ Names.of(it.title).order }, { it.title.lowercase() })), null) }
+            .map { (f, l) -> Program("map:$f", f.substringAfterLast(" / "), f, l.sortedWith(compareBy({ it.named.order }, { it.title.lowercase() })), null) }
         return own + auto.sortedBy { it.name.lowercase() }
     }
 }

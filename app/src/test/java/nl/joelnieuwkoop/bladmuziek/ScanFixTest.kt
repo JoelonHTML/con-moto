@@ -25,7 +25,7 @@ class ScanFixTest {
         ScanFix.clean(p, w, h); assertTrue((200 until 1000).count { p.at(it, 700) > 200 } > 130)
     }
     @Test fun `stof verdwijnt maar punten en kantlijntekst blijven`() {
-        val p = page(255); p.staff(300, 60, false)
+        val p = page(255); p.staff(300, 60, true)
         p.box(600, 800, 1, 1, 0); p.box(500, 318, 14, 11, 0); p.box(518, 321, 4, 4, 0); p.box(6, 330, 2, 12, 0)
         ScanFix.clean(p, w, h)
         assertEquals("stofje", 255, p.at(600, 800)); assertTrue("punt achter noot", p.at(519, 322) < 60); assertTrue("letter in kantlijn", p.at(6, 336) < 90)

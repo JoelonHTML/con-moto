@@ -10,7 +10,7 @@ Programma's, setlijsten, zoeken en mappen, pagina / halve pagina / twee pagina's
 2. **Eigen bladvolgorde.** Pagina's dubbel zetten, overslaan of omwisselen, zonder de pdf te veranderen.
 3. **Optreedstand.** Alleen omslaan en stoppen werkt; pen, handpalm en menu's niet. Vooraf een korte controle: staan alle stukken klaar, werkt de knipoog, is de accu vol genoeg.
 4. **Reservekopie in een bestand**, met herinnering, en een prullenbak voor per ongeluk verwijderen.
-5. **Weergave per stuk onthouden.**
+5. **Weergave per stuk onthouden.** (klaar)
 
 ## Ronde 2: orgel en slagwerk
 6. **Aantekeninglagen**, bijvoorbeeld een registratielaag per orgel.
@@ -22,7 +22,7 @@ Programma's, setlijsten, zoeken en mappen, pagina / halve pagina / twee pagina's
 ## Ronde 3: oefenen
 11. **Opname of mp3 bij een stuk**: langzamer, andere toonhoogte, een stukje herhalen.
 12. **Knop op de pen** voor gummen, en tekenen zodra de pen in de buurt komt.
-13. **Titel, componist en partij lezen** van het blad bij importeren.
+13. **Titel, componist en partij lezen** van het blad bij importeren. (klaar)
 14. **Stemapparaat** en een oefenlogboek.
 
 ## Later of alleen als proef

@@ -18,7 +18,14 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 
-data class Score(val id: String, val title: String, val folder: String, val pages: Int, val hash: String, val opened: Long = 0, val seconds: Int = 180, val clean: Boolean = false)
+data class Score(val id: String, val title: String, val folder: String, val pages: Int, val hash: String, val opened: Long = 0, val seconds: Int = 180, val clean: Boolean = false,
+    /** Zelf ingevuld of van het blad gelezen; null betekent: neem wat er in [title], de naam van het bestand, staat. */
+    val name: String? = null, val by: String? = null, val part: String? = null,
+    /** Weergave van alleen dit stuk; null betekent: zoals in Instellingen. */
+    val portrait: ViewMode? = null, val landscape: ViewMode? = null, val crop: Boolean? = null) {
+    val named: Named get() = Names.of(title).let { n -> Named(n.number, name?.ifEmpty { null } ?: n.title, (part ?: n.part)?.ifEmpty { null }, (by ?: n.by)?.ifEmpty { null }) }
+    val ownView get() = portrait != null || landscape != null || crop != null
+}
 data class Setlist(val id: String, val name: String, val scores: List<String>)
 
 /** Bibliotheek: pdf's en aantekeningen als losse bestanden, plus een klein overzichtsbestand. */
@@ -57,21 +64,25 @@ class Library(private val ctx: Context) {
         }
     }
 
-    private fun readScores(o: JSONObject) = o.getJSONArray("scores").objects().map { Score(it.getString("id"), it.getString("title"), it.getString("folder"), it.getInt("pages"), it.getString("hash"), it.getLong("opened"), it.getInt("seconds"), it.optBoolean("clean")) }
+    private fun readScores(o: JSONObject) = o.getJSONArray("scores").objects().map { Score(it.getString("id"), it.getString("title"), it.getString("folder"), it.getInt("pages"), it.getString("hash"), it.getLong("opened"), it.getInt("seconds"), it.optBoolean("clean"),
+        it.text("naam"), it.text("maker"), it.text("partij"), it.mode("staand"), it.mode("liggend"), if (it.has("bijsnijden")) it.getBoolean("bijsnijden") else null) }
     private fun readSetlists(o: JSONObject) = o.getJSONArray("setlists").objects().map { s -> Setlist(s.getString("id"), s.getString("name"), s.getJSONArray("scores").let { a -> List(a.length()) { a.getString(it) } }) }
 
     private fun save() {
         val o = JSONObject().put("version", 1)
-            .put("scores", JSONArray(scores.map { JSONObject().put("id", it.id).put("title", it.title).put("folder", it.folder).put("pages", it.pages).put("hash", it.hash).put("opened", it.opened).put("seconds", it.seconds).put("clean", it.clean) }))
+            .put("scores", JSONArray(scores.map { JSONObject().put("id", it.id).put("title", it.title).put("folder", it.folder).put("pages", it.pages).put("hash", it.hash).put("opened", it.opened).put("seconds", it.seconds).put("clean", it.clean)
+                .putOpt("naam", it.name).putOpt("maker", it.by).putOpt("partij", it.part).putOpt("staand", it.portrait?.name).putOpt("liggend", it.landscape?.name).putOpt("bijsnijden", it.crop) }))
             .put("setlists", JSONArray(setlists.map { JSONObject().put("id", it.id).put("name", it.name).put("scores", JSONArray(it.scores)) }))
         index.write(o.toString()); colors()
     }
 
     fun update(s: Score) { scores = scores.map { if (it.id == s.id) s else it }; save() }
+    /** Veel stukken tegelijk, met een keer opslaan. */
+    fun rename(by: Map<String, List<(Score) -> Score>>) { scores = scores.map { s -> by[s.id].orEmpty().fold(s) { a, f -> f(a) } }; save() }
     fun delete(s: Score) {
         scores = scores.filter { it.id != s.id }
         setlists = setlists.map { l -> l.copy(scores = l.scores.filter { it != s.id }) }
-        save(); file(s).delete(); File(notes, "${s.id}.json").delete()
+        save(); file(s).delete(); File(notes, "${s.id}.json").delete(); improved(s.id).deleteRecursively()
     }
     fun saveSetlist(l: Setlist) { setlists = if (setlists.any { it.id == l.id }) setlists.map { if (it.id == l.id) l else it } else setlists + l; save() }
     fun deleteSetlist(l: Setlist) { setlists = setlists.filter { it.id != l.id }; save() }
@@ -97,6 +108,18 @@ class Library(private val ctx: Context) {
     /** Een blad dat net met de camera is gescand. */
     suspend fun importScan(u: Uri, title: String, folder: String): Score? = importAll(listOf(Triple(title, folder) { ctx.contentResolver.openInputStream(u)!! })).added.firstOrNull()?.copy(clean = true)?.also(::update)
 
+    /** Leest titel, maker en partij van de eerste bladzijde, helemaal op de tablet zelf. Null als dat niet lukt. */
+    suspend fun heading(s: Score): Heading? = heading { PdfDoc.open(file(s)) }
+    suspend fun heading(u: Uri): Heading? { val f = File(ctx.cacheDir, "kop.pdf")
+        return try { withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)!!.use { i -> f.outputStream().use(i::copyTo) } }; heading { PdfDoc.open(f) } } catch (e: java.io.IOException) { null } finally { f.delete() } }
+    private suspend fun heading(open: suspend () -> PdfDoc): Heading? = try { open().let { d -> try { d.heading() } finally { d.close() } } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Log.w("Library", "kop niet gelezen", e); null }
+
+    /** Vult bij nieuwe stukken aan wat de bestandsnaam niet zegt. Een titel verandert alleen als de bestandsnaam niets betekent. */
+    suspend fun complete(added: List<Score>) = added.forEach { a -> val h = heading(a) ?: return@forEach; val s = score(a.id) ?: return@forEach; val now = s.named; val more = h.adds(now)
+        val next = s.copy(name = s.name ?: more.title?.takeIf { more.sure(now) }, by = s.by ?: more.by, part = s.part ?: more.part); if (next != s) update(next) }
+
+    /** Verbeterde bladen: mag altijd weg, de app rekent ze dan opnieuw uit. */
+    fun improved(id: String) = File(ctx.cacheDir, "verbeterd/$id")
     fun cleanAll(on: Boolean) { scores = scores.map { it.copy(clean = on) }; save() }
 
     /** Alles in een bestand: stukken, aantekeningen en programma's. De knipoog zit er niet in, die leer je in 40 seconden opnieuw. */
@@ -194,5 +217,7 @@ class Library(private val ctx: Context) {
     }
 }
 
+private fun JSONObject.text(k: String): String? = if (has(k)) getString(k) else null
+private fun JSONObject.mode(k: String) = text(k)?.let { m -> ViewMode.entries.firstOrNull { it.name == m } }
 private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 fun AtomicFile.write(s: String) { val o = startWrite(); try { o.write(s.toByteArray()); finishWrite(o) } catch (e: Exception) { failWrite(o); throw e } }
